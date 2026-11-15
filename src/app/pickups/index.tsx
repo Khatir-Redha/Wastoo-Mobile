@@ -37,7 +37,10 @@ export default function AvailablePickupsScreen() {
   };
 
   // Only show pending pickups for collectors to accept
-  const pendingPickups = pickups.filter(p => p.status === 'PENDING' || p.status === 'OPEN'); // Prisma might use OPEN as default or PENDING. Our code uses PENDING.
+  const pendingPickups = pickups.filter((pickup) => {
+    const status: string = pickup.status;
+    return status === 'PENDING' || status === 'OPEN';
+  });
 
   // Mock distance for display purposes since we don't have geo yet
   const mockDistance = (id: number) => `${(id % 5) + 1.2} km`;
@@ -98,7 +101,7 @@ export default function AvailablePickupsScreen() {
               <View className="flex-row items-center bg-[#E8F8EE] px-3 py-1.5 rounded-lg">
                 <MaterialCommunityIcons name="recycle" size={16} color="#1E5631" />
                 <Text className="text-[13px] text-[#1E5631] font-bold ml-1">
-                  Post #{item.post_id}
+                  {item.post?.title || 'Unknown Post'}
                 </Text>
               </View>
               
