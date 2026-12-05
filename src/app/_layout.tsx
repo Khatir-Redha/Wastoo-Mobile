@@ -28,6 +28,7 @@ function NavigationGuard() {
   const lastRedirect = useRef<string | null>(null);
   const inAuthGroup = segments[0] === "(auth)" || segments[0] === "auth";
   const inOnboarding = segments[0] === "onboarding";
+  const inLegalPage = segments[0] === "privacy" || segments[0] === "terms";
   const inSharedAuthenticatedRoute =
     segments[0] === "notifications" || segments[0] === "pickups";
 
@@ -35,16 +36,18 @@ function NavigationGuard() {
   const expectedRoleRoute = expectedRoute?.split("/").filter(Boolean)[0];
 
   const isAtExpectedRoute =
-    authState === "UNAUTHENTICATED"
+    inLegalPage ||
+    (authState === "UNAUTHENTICATED"
       ? inAuthGroup
       : authState === "AUTHENTICATED_INCOMPLETE"
         ? inOnboarding
         : authState === "AUTHENTICATED_COMPLETE" && expectedRoleRoute
           ? segments[0] === expectedRoleRoute || inSharedAuthenticatedRoute
-          : false;
+          : false);
 
   useEffect(() => {
     if (
+      inLegalPage ||
       authState === "INITIALIZING" ||
       authState === "RESTORATION_ERROR" ||
       !expectedRoute
@@ -82,13 +85,13 @@ function NavigationGuard() {
       });
     }
     router.replace(expectedRoute as any);
-  }, [authState, expectedRoute, isAtExpectedRoute, router, segments, user?.role]);
+  }, [authState, expectedRoute, inLegalPage, isAtExpectedRoute, router, segments, user?.role]);
 
-  if (authState === "INITIALIZING") {
+  if (authState === "INITIALIZING" && !inLegalPage) {
     return <LoadingScreen message="Signing you in…" />;
   }
 
-  if (authState === "RESTORATION_ERROR") {
+  if (authState === "RESTORATION_ERROR" && !inLegalPage) {
     return (
       <View style={styles.overlay}>
         <Text style={styles.errorTitle}>Could not restore your session</Text>

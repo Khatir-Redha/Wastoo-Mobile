@@ -16,6 +16,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Path } from "react-native-svg";
 import { MaterialIcons, FontAwesome5 } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import { useAuth } from "../../../context/AuthProvider";
 import { Button, Input } from "../../components/ui";
 import { theme } from "../../theme/tokens";
@@ -165,6 +166,7 @@ const LoginForm = () => {
 // REGISTRATION FORM COMPONENT
 // ==========================================
 const RegisterForm = ({ onSuccess }: { onSuccess: () => void }) => {
+  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -189,7 +191,7 @@ const RegisterForm = ({ onSuccess }: { onSuccess: () => void }) => {
     }
 
     if (!agreeTerms) {
-      Alert.alert("Terms Required", "Please agree to the Terms of Service and Privacy Policy.");
+      Alert.alert("الموافقة مطلوبة", "يرجى الموافقة على شروط الاستخدام وسياسة الخصوصية.");
       return;
     }
 
@@ -335,21 +337,39 @@ const RegisterForm = ({ onSuccess }: { onSuccess: () => void }) => {
       </View>
 
       {/* Terms Checkbox */}
-      <TouchableOpacity
-        style={styles.termsContainer}
-        onPress={() => setAgreeTerms(!agreeTerms)}
-        activeOpacity={0.7}
-      >
-        <View style={[
-          styles.checkbox,
-          agreeTerms && styles.checkboxActive,
-        ]}>
+      <View style={styles.termsContainer}>
+        <TouchableOpacity
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: agreeTerms }}
+          accessibilityLabel="الموافقة على الشروط وسياسة الخصوصية"
+          style={[
+            styles.checkbox,
+            agreeTerms && styles.checkboxActive,
+          ]}
+          onPress={() => setAgreeTerms(!agreeTerms)}
+          activeOpacity={0.7}
+        >
           {agreeTerms && <MaterialIcons name="check" size={14} color={theme.colors.canvas.primary} />}
-        </View>
+        </TouchableOpacity>
         <Text style={styles.termsText}>
-          I agree to the <Text style={styles.termsLink}>Terms of Service</Text> and <Text style={styles.termsLink}>Privacy Policy</Text>
+          أوافق على{" "}
+          <Text
+            accessibilityRole="link"
+            onPress={() => router.push("/terms")}
+            style={styles.termsLink}
+          >
+            شروط الاستخدام
+          </Text>
+          {" و"}
+          <Text
+            accessibilityRole="link"
+            onPress={() => router.push("/privacy")}
+            style={styles.termsLink}
+          >
+            سياسة الخصوصية
+          </Text>
         </Text>
-      </TouchableOpacity>
+      </View>
 
       <Button
         title="Create Account"
