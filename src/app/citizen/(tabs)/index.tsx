@@ -1,302 +1,632 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, SafeAreaView, Platform, RefreshControl } from 'react-native';
-import { Image } from 'expo-image';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import PostService, { Post } from '../../../../services/post.service';
-import NotificationBell from '../../../components/NotificationBell';
-import BadgesButton from '../../../components/BadgesButton';
-import { useAuth } from '../../../../context/AuthProvider';
+import { ScreenContainer, ScreenHeader } from '../../../components/ui';
+import MarketplacePostCard from '../../../components/posts/MarketplacePostCard';
 import { theme } from '../../../theme/tokens';
-import { Button, Card, ListSkeleton, Skeleton } from '../../../components/ui';
-import { usePendingRequestsSummary } from '@/hooks/usePendingRequestsSummary';
 
-const POST_STATUS_STYLES = {
-  OPEN: { label: 'Open', bg: '#E8F8EE', text: '#1E5631' },
-  CLAIMED: { label: 'In progress', bg: '#FFF8E1', text: '#F59E0B' },
-  COMPLETED: { label: 'Completed', bg: '#E8F8EE', text: '#1E5631' },
-  DELETED: { label: 'Deleted', bg: '#FEF2F2', text: '#EF4444' },
+const PAGE_SIZE = 20;
+
+type CategoryFilter =
+  | 'ALL'
+  | 'PLASTIC'
+  | 'ORGANIC'
+  | 'GLASS'
+  | 'METAL'
+  | 'PAPER'
+  | 'TEXTILE'
+  | 'HAZARDOUS'
+  | 'MIXED';
+
+type CitizenActivity = {
+  postsCount: number;
+  activePosts: number;
 };
 
-const getPostStatus = (post: Post) => {
-  const total = post.quantity ?? 0;
-  const reserved = post.reserved_quantity ?? 0;
-  const collected = post.collected_quantity ?? 0;
-  const available = Math.max(0, total - reserved - collected);
-
-  if (post.status === 'DELETED') return 'DELETED';
-  if (post.status === 'COMPLETED') return 'COMPLETED';
-  if (available <= 0) return 'CLAIMED';
-  if (reserved > 0 || collected > 0) return 'CLAIMED';
-  return 'OPEN';
-};
-
-const getQuantityUnit = (category: string) => {
-  const liquidCategories = ['ORGANIC', 'HAZARDOUS'];
-  return liquidCategories.includes(category) ? 'L' : 'kg';
-};
+const CATEGORIES: { value: CategoryFilter; label: string; icon: string }[] = [
+  { value: 'ALL', label: 'Toutes', icon: 'recycle' },
+  { value: 'PLASTIC', label: 'Plastique', icon: 'bottle-soda-outline' },
+  { value: 'PAPER', label: 'Papier', icon: 'file-document-outline' },
+  { value: 'METAL', label: 'Métal', icon: 'trash-can-outline' },
+  { value: 'GLASS', label: 'Verre', icon: 'bottle-wine-outline' },
+  { value: 'ORGANIC', label: 'Organique', icon: 'leaf' },
+  { value: 'TEXTILE', label: 'Textile', icon: 'tshirt-crew-outline' },
+  { value: 'HAZARDOUS', label: 'Spécifique', icon: 'alert-outline' },
+  { value: 'MIXED', label: 'Mélange', icon: 'recycle' },
+];
 
 export default function CitizenHomeScreen() {
   const router = useRouter();
-  const { user } = useAuth();
-  const firstName = user?.name?.split(' ')[0] || 'Supplier';
-  const [myPosts, setMyPosts] = useState<Post[]>([]);
+
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [category, setCategory] = useState<CategoryFilter>('ALL');
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [activity, setActivity] = useState<CitizenActivity | null>(null);
+  const [activityLoading, setActivityLoading] = useState(true);
+  const [activityError, setActivityError] = useState<string | null>(null);
 
-  // Use shared hook for pending requests
-  const { summary: pendingSummary, refresh: refreshPending } = usePendingRequestsSummary();
-  const pendingRequestsCount = pendingSummary.total;
-
-  const fetchData = useCallback(async (isRefresh = false) => {
+  const fetchPosts = useCallback(async (isRefresh = false, targetPage = 1) => {
     try {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+      setLoadError(null);
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoadingMore(true);
+      }
 
-      const posts = await PostService.getMyPosts();
-      setMyPosts(posts);
-    } catch (err: any) {
-      console.error('Failed to load posts:', err);
+      const response = await PostService.getAllPosts({
+        ...(category !== 'ALL' && { category }),
+        status: 'OPEN',
+        page: targetPage,
+        limit: PAGE_SIZE,
+      });
+
+      setPosts((current) => isRefresh ? response.data : [...current, ...response.data]);
+      setPage(response.meta.page);
+      setHasMore(response.meta.page < response.meta.totalPages);
+    } catch (error) {
+      console.error('Failed to load marketplace announcements:', error);
+      setLoadError(
+        error instanceof Error ? error.message : 'Impossible de charger les annonces.',
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setLoadingMore(false);
+    }
+  }, [category]);
+
+  const loadActivity = useCallback(async () => {
+    setActivityLoading(true);
+    setActivityError(null);
+    try {
+      const myPosts = await PostService.getMyPosts();
+      setActivity({
+        postsCount: myPosts.length,
+        activePosts: myPosts.filter((post) => post.status === 'OPEN').length,
+      });
+    } catch (error) {
+      console.error('Failed to load citizen activity:', error);
+      setActivityError(
+        error instanceof Error ? error.message : 'Impossible de charger votre activité.',
+      );
+    } finally {
+      setActivityLoading(false);
     }
   }, []);
 
-  useEffect(() => { fetchData(false); }, [fetchData]);
+  useEffect(() => {
+    setPosts([]);
+    setPage(1);
+    setLoading(true);
+    void fetchPosts(true, 1);
+  }, [fetchPosts]);
 
-  const onRefresh = () => {
-    refreshPending();
-    fetchData(true);
-  };
+  useEffect(() => {
+    void loadActivity();
+  }, [loadActivity]);
 
-  const openCreatePost = () => {
-    router.push('/citizen/create-post');
-  };
+  const onRefresh = useCallback(() => {
+    void fetchPosts(true, 1);
+    void loadActivity();
+  }, [fetchPosts, loadActivity]);
 
-  const renderHeader = () => (
-    <View style={{ paddingHorizontal: theme.spacing.xl, paddingTop: Platform.OS === 'ios' ? 20 : 44, paddingBottom: theme.spacing.lg, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: theme.typography.fontSize['2xl'].size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.text.primary, marginBottom: theme.spacing.xs }}>
-          Hello, {firstName}!
-        </Text>
-        <Text style={{ fontSize: theme.typography.fontSize.md.size, color: theme.colors.text.secondary }}>
-          Manage your waste listings
-        </Text>
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <BadgesButton />
-        <NotificationBell />
-      </View>
-    </View>
-  );
+  const onLoadMore = useCallback(() => {
+    if (!hasMore || loadingMore || loading) return;
+    void fetchPosts(false, page + 1);
+  }, [fetchPosts, hasMore, loading, loadingMore, page]);
 
-  const renderSummary = () => {
-    const openPosts = myPosts.filter(p => getPostStatus(p) === 'OPEN').length;
-    const inProgressPosts = myPosts.filter(p => getPostStatus(p) === 'CLAIMED').length;
-    const completedPosts = myPosts.filter(p => getPostStatus(p) === 'COMPLETED').length;
-
-    return (
-      <View style={{ paddingHorizontal: theme.spacing.xl, marginBottom: theme.spacing.lg }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: theme.spacing.md }}>
-          <Card variant="elevated" style={{ flex: 1, padding: theme.spacing.md, borderRadius: theme.radius.xl }}>
-            <Text style={{ fontSize: theme.typography.fontSize.xs.size, color: theme.colors.text.tertiary, fontFamily: theme.typography.fontFamily.medium }}>Open Posts</Text>
-            <Text style={{ fontSize: theme.typography.fontSize['2xl'].size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.text.primary, marginTop: theme.spacing.xs }}>{openPosts}</Text>
-          </Card>
-          <Card variant="elevated" style={{ flex: 1, padding: theme.spacing.md, borderRadius: theme.radius.xl }}>
-            <Text style={{ fontSize: theme.typography.fontSize.xs.size, color: theme.colors.text.tertiary, fontFamily: theme.typography.fontFamily.medium }}>In Progress</Text>
-            <Text style={{ fontSize: theme.typography.fontSize['2xl'].size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.warning, marginTop: theme.spacing.xs }}>{inProgressPosts}</Text>
-          </Card>
-          <Card variant="elevated" style={{ flex: 1, padding: theme.spacing.md, borderRadius: theme.radius.xl }}>
-            <Text style={{ fontSize: theme.typography.fontSize.xs.size, color: theme.colors.text.tertiary, fontFamily: theme.typography.fontFamily.medium }}>Completed</Text>
-            <Text style={{ fontSize: theme.typography.fontSize['2xl'].size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.success, marginTop: theme.spacing.xs }}>{completedPosts}</Text>
-          </Card>
-        </View>
-        {pendingRequestsCount > 0 && (
-          <Card variant="elevated" style={{ marginTop: theme.spacing.md, padding: theme.spacing.md, borderRadius: theme.radius.xl, backgroundColor: '#FFF8E1', borderWidth: 1, borderColor: '#FFE082' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.md, flexWrap: 'wrap' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
-                <MaterialCommunityIcons name="clipboard-alert-outline" size={20} color={theme.colors.warning} style={{ marginRight: theme.spacing.sm }} />
-                <Text style={{ fontSize: theme.typography.fontSize.md.size, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.warning }}>
-                  {pendingRequestsCount} pending request{pendingRequestsCount > 1 ? 's' : ''} awaiting review
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => router.push('/citizen/my-posts')} style={{ paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.warning, borderRadius: theme.radius.md, minWidth: 80, alignItems: 'center' }}>
-                <Text style={{ color: theme.colors.text.inverse, fontSize: theme.typography.fontSize.sm.size, fontFamily: theme.typography.fontFamily.semiBold }}>Review</Text>
-              </TouchableOpacity>
-            </View>
-          </Card>
-        )}
-      </View>
+  const visiblePosts = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase();
+    if (!term) return posts;
+    return posts.filter((post) =>
+      [
+        post.title,
+        post.description,
+        post.address,
+        post.location,
+        post.author?.name,
+      ]
+        .filter((value): value is string => Boolean(value))
+        .some((value) => value.toLocaleLowerCase().includes(term)),
     );
-  };
+  }, [posts, search]);
 
-  const renderPrimaryAction = () => (
-    <Card variant="elevated" style={{ marginHorizontal: theme.spacing.xl, marginBottom: theme.spacing.lg, borderRadius: theme.radius.xl }}>
-      <View style={{ padding: theme.spacing.lg }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: theme.spacing.md }}>
-          <View style={{ backgroundColor: theme.colors.mint[50], padding: theme.spacing.sm, borderRadius: theme.radius.md, marginRight: theme.spacing.md }}>
-            <Feather name="refresh-cw" size={24} color={theme.colors.mint[500]} />
-          </View>
-          <Text style={{ fontSize: theme.typography.fontSize.lg.size, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.text.primary, flex: 1 }}>
-            Make recycling easier for everyone
-          </Text>
-        </View>
-        <Text style={{ fontSize: theme.typography.fontSize.md.size, color: theme.colors.text.secondary, marginBottom: theme.spacing.lg }}>
-          List your waste to help collectors and create a greener community
+  const isInitialLoad = loading && posts.length === 0;
+
+  const listHeader = (
+    <View>
+      <View style={styles.intro}>
+        <Text style={styles.introTitle}>Des matières à faire circuler</Text>
+        <Text style={styles.introDescription}>
+          Parcourez les annonces ouvertes ou proposez vos matières au réemploi.
         </Text>
-        <Button
-          title="List Your Waste"
-          variant="primary"
-          size="md"
-          onPress={openCreatePost}
-          icon={<Feather name="plus" size={20} color={theme.colors.text.inverse} />}
-          iconPosition="left"
-          fullWidth
-        />
-      </View>
-    </Card>
-  );
-
-  const renderSummarySkeleton = () => (
-    <View style={{ paddingHorizontal: theme.spacing.xl, marginBottom: theme.spacing.lg }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: theme.spacing.md }}>
-        <Card variant="elevated" style={{ flex: 1, padding: theme.spacing.md, borderRadius: theme.radius.xl }}>
-          <Skeleton width="80%" height={14} style={{ marginBottom: 4 }} />
-          <Skeleton width="40%" height={24} />
-        </Card>
-        <Card variant="elevated" style={{ flex: 1, padding: theme.spacing.md, borderRadius: theme.radius.xl }}>
-          <Skeleton width="80%" height={14} style={{ marginBottom: 4 }} />
-          <Skeleton width="40%" height={24} />
-        </Card>
-        <Card variant="elevated" style={{ flex: 1, padding: theme.spacing.md, borderRadius: theme.radius.xl }}>
-          <Skeleton width="80%" height={14} style={{ marginBottom: 4 }} />
-          <Skeleton width="40%" height={24} />
-        </Card>
-      </View>
-    </View>
-  );
-
-  const renderRecentPostsSkeleton = () => (
-    <View style={{ paddingHorizontal: theme.spacing.xl, marginBottom: theme.spacing.lg }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: theme.spacing.md }}>
-        <Text style={{ fontSize: theme.typography.fontSize.lg.size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.text.primary }}>Your Recent Posts</Text>
-        <TouchableOpacity onPress={() => router.push('/citizen/my-posts')}>
-          <Text style={{ fontSize: theme.typography.fontSize.md.size, color: theme.colors.emerald[600], fontFamily: theme.typography.fontFamily.semiBold }}>View All</Text>
-        </TouchableOpacity>
-      </View>
-      <ListSkeleton count={3} />
-    </View>
-  );
-
-  const renderRecentPosts = () => {
-    const recentPosts = myPosts.slice(0, 3);
-
-    return (
-      <View style={{ paddingHorizontal: theme.spacing.xl, marginBottom: theme.spacing.lg }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: theme.spacing.md }}>
-          <Text style={{ fontSize: theme.typography.fontSize.lg.size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.text.primary }}>Your Recent Posts</Text>
-          <TouchableOpacity onPress={() => router.push('/citizen/my-posts')}>
-            <Text style={{ fontSize: theme.typography.fontSize.md.size, color: theme.colors.emerald[600], fontFamily: theme.typography.fontFamily.semiBold }}>View All</Text>
+        <View style={styles.quickActions}>
+          <TouchableOpacity
+            onPress={() => router.push('/citizen/create-post')}
+            style={styles.primaryAction}
+            accessibilityRole="button"
+          >
+            <MaterialCommunityIcons name="plus" size={18} color={theme.colors.text.inverse} />
+            <Text style={styles.primaryActionText}>Déposer une annonce</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/citizen/requests')}
+            style={styles.secondaryAction}
+            accessibilityRole="button"
+          >
+            <MaterialCommunityIcons name="truck-outline" size={18} color={theme.colors.primary} />
+            <Text style={styles.secondaryActionText}>Mes collectes</Text>
           </TouchableOpacity>
         </View>
-        <View style={{ gap: theme.spacing.md }}>
-          {recentPosts.map((post, index) => {
-            // Show skeleton for 3 items when loading, otherwise show actual posts
-            if (isInitialLoad && index < 3) {
-              return (
-                <React.Fragment key={`skeleton-${index}`}>
-                  <Card variant="elevated" style={{ backgroundColor: theme.colors.canvas.primary, borderRadius: theme.radius.xl, borderWidth: 1, borderColor: theme.colors.border.default, overflow: 'hidden' }}>
-                    <View style={{ flexDirection: 'row', padding: theme.spacing.md }}>
-                      <Skeleton width={60} height={60} borderRadius={theme.radius.md} />
-                      <View style={{ marginLeft: theme.spacing.md, flex: 1, gap: 8 }}>
-                        <Skeleton width="80%" height={20} />
-                        <Skeleton width="40%" height={16} />
-                        <Skeleton width="60%" height={14} />
-                      </View>
-                    </View>
-                  </Card>
-                </React.Fragment>
-              );
-            }
+      </View>
 
-            const status = getPostStatus(post);
-            const statusStyle = POST_STATUS_STYLES[status as keyof typeof POST_STATUS_STYLES] || POST_STATUS_STYLES.OPEN;
-            const total = post.quantity ?? 0;
-            const reserved = post.reserved_quantity ?? 0;
-            const collected = post.collected_quantity ?? 0;
-            const available = Math.max(0, total - reserved - collected);
-            const unit = getQuantityUnit(post.category || '');
+      <View style={styles.activityCard}>
+        <View style={styles.activityMain}>
+          <Text style={styles.activityLabel}>Vos annonces</Text>
+          {activityLoading ? (
+            <ActivityIndicator size="small" color={theme.colors.primary} />
+          ) : activity ? (
+            <Text style={styles.activityValue}>{activity.postsCount}</Text>
+          ) : (
+            <TouchableOpacity onPress={() => void loadActivity()} accessibilityRole="button">
+              <Text style={styles.activityRetry}>Réessayer</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        <View style={styles.activityDivider} />
+        <View style={styles.activityPosts}>
+          <Text style={styles.activityCount}>
+            {activityLoading ? '—' : activity?.activePosts ?? 0}
+          </Text>
+          <Text style={styles.activityCaption}>actives</Text>
+        </View>
+        <TouchableOpacity
+          onPress={() => router.push('/citizen/profile')}
+          style={styles.activityArrow}
+          accessibilityRole="button"
+          accessibilityLabel="Voir votre profil"
+        >
+          <MaterialCommunityIcons name="chevron-right" size={22} color={theme.colors.text.secondary} />
+        </TouchableOpacity>
+      </View>
+      {activityError ? (
+        <Text style={styles.activityError} accessibilityRole="alert">{activityError}</Text>
+      ) : null}
 
-            let rawUrl = post.images?.[0]?.url?.trim();
-            if (!rawUrl) {
-              rawUrl = 'https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80';
-            } else if (rawUrl.includes('cloudinary.com') && rawUrl.startsWith('http://')) {
-              rawUrl = rawUrl.replace('http://', 'https://');
-            }
-
-            return (
-              <TouchableOpacity
-                key={post.id}
-                activeOpacity={0.8}
-                onPress={() => router.push(`/citizen/${post.id}`)}
-                style={{ backgroundColor: theme.colors.canvas.primary, borderRadius: theme.radius.xl, borderWidth: 1, borderColor: theme.colors.border.default, overflow: 'hidden', ...theme.shadows.sm }}
-              >
-                <View style={{ flexDirection: 'row', padding: theme.spacing.md }}>
-                  <View style={{ width: 60, height: 60, borderRadius: theme.radius.md, backgroundColor: theme.colors.canvas.tertiary, overflow: 'hidden' }}>
-                    <View style={{ flex: 1 }}><Image source={{ uri: rawUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" /></View>
-                  </View>
-                  <View style={{ marginLeft: theme.spacing.md, flex: 1, justifyContent: 'space-between' }}>
-                    <View>
-                      <Text numberOfLines={1} style={{ fontSize: theme.typography.fontSize.md.size, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.text.primary }}>
-                        {post.title}
-                      </Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: theme.spacing.xs }}>
-                        <View style={{ backgroundColor: statusStyle.bg, paddingHorizontal: theme.spacing.xs, paddingVertical: 2, borderRadius: theme.radius.sm }}>
-                          <Text style={{ fontSize: theme.typography.fontSize.xs.size, color: statusStyle.text, fontFamily: theme.typography.fontFamily.medium }}>
-                            {statusStyle.label}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={{ marginTop: theme.spacing.xs, color: theme.colors.text.secondary, fontSize: theme.typography.fontSize.sm.size }}>
-                        {available} / {total} {unit} available
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            );
-          })}
+      <View style={styles.searchSection}>
+        <View style={styles.searchBox}>
+          <MaterialCommunityIcons name="magnify" size={20} color={theme.colors.text.secondary} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Matière, titre ou adresse"
+            placeholderTextColor={theme.colors.text.tertiary}
+            style={styles.searchInput}
+            returnKeyType="search"
+            accessibilityLabel="Rechercher une annonce"
+          />
+          {search ? (
+            <TouchableOpacity
+              onPress={() => setSearch('')}
+              style={styles.clearButton}
+              accessibilityRole="button"
+              accessibilityLabel="Effacer la recherche"
+            >
+              <MaterialCommunityIcons name="close" size={18} color={theme.colors.text.secondary} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
-    );
-  };
 
-  const isInitialLoad = loading && !refreshing;
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.categories}
+      >
+        {CATEGORIES.map((item) => {
+          const selected = category === item.value;
+          return (
+            <TouchableOpacity
+              key={item.value}
+              onPress={() => setCategory(item.value)}
+              style={[styles.categoryButton, selected && styles.categoryButtonSelected]}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+            >
+              <MaterialCommunityIcons
+                name={item.icon as keyof typeof MaterialCommunityIcons.glyphMap}
+                size={17}
+                color={selected ? theme.colors.text.inverse : theme.colors.text.secondary}
+              />
+              <Text style={[styles.categoryText, selected && styles.categoryTextSelected]}>
+                {item.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
 
-  if (isInitialLoad) {
-    return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.canvas.secondary }}>
-        {renderHeader()}
-        {renderSummarySkeleton()}
-        {renderPrimaryAction()}
-        {renderRecentPostsSkeleton()}
-      </SafeAreaView>
-    );
-  }
+      <View style={styles.listHeading}>
+        <Text style={styles.listTitle}>Annonces disponibles</Text>
+        <Text style={styles.listCount}>{visiblePosts.length}</Text>
+      </View>
+    </View>
+  );
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.canvas.secondary }}>
-      <ScrollView
-        contentContainerStyle={{ paddingBottom: 160 }}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.emerald[500]} />}
-      >
-        {renderHeader()}
-        {renderSummary()}
-        {renderPrimaryAction()}
-        {renderRecentPosts()}
-      </ScrollView>
-    </SafeAreaView>
+    <ScreenContainer
+      backgroundColor={theme.colors.background}
+      contentContainerStyle={styles.screenContent}
+    >
+      <ScreenHeader
+        title="Accueil"
+        variant="citizen"
+        showBell
+        backgroundColor={theme.colors.background}
+      />
+
+      {isInitialLoad ? (
+        <View style={styles.loadingContent}>
+          <View style={styles.skeletonTitle} />
+          <View style={styles.skeletonActions} />
+          <View style={styles.skeletonActivity} />
+          <View style={styles.skeletonSearch} />
+          <View style={styles.skeletonCard} />
+          <View style={styles.skeletonCard} />
+        </View>
+      ) : (
+        <FlatList
+          data={visiblePosts}
+          keyExtractor={(item) => item.id.toString()}
+          renderItem={({ item }) => (
+            <MarketplacePostCard
+              post={item}
+              onViewDetails={() => router.push(`/citizen/${item.id}`)}
+            />
+          )}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={styles.listContent}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          onEndReached={onLoadMore}
+          onEndReachedThreshold={0.45}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <MaterialCommunityIcons
+                name={loadError ? 'alert-circle-outline' : 'recycle'}
+                size={32}
+                color={loadError ? theme.colors.error : theme.colors.text.tertiary}
+              />
+              <Text style={styles.emptyTitle}>
+                {loadError
+                  ? 'Les annonces ne sont pas disponibles'
+                  : search.trim()
+                    ? 'Aucun résultat dans les annonces chargées'
+                    : 'Aucune annonce disponible'}
+              </Text>
+              <Text style={styles.emptyDescription}>
+                {loadError
+                  ? loadError
+                  : search.trim() && hasMore
+                    ? 'Chargez la suite pour poursuivre la recherche.'
+                    : search.trim()
+                      ? 'Essayez un autre mot-clé ou une autre matière.'
+                      : 'Les nouvelles annonces apparaîtront ici.'}
+              </Text>
+              {loadError ? (
+                <TouchableOpacity onPress={onRefresh} style={styles.retryButton}>
+                  <Text style={styles.retryText}>Réessayer</Text>
+                </TouchableOpacity>
+              ) : search.trim() && hasMore ? (
+                <TouchableOpacity onPress={onLoadMore} style={styles.retryButton}>
+                  <Text style={styles.retryText}>Charger plus d’annonces</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          }
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator
+                color={theme.colors.primary}
+                style={styles.loadingMore}
+              />
+            ) : loadError && visiblePosts.length > 0 ? (
+              <TouchableOpacity onPress={onLoadMore} style={styles.inlineError}>
+                <Text style={styles.inlineErrorText}>Erreur de chargement · Réessayer</Text>
+              </TouchableOpacity>
+            ) : null
+          }
+        />
+      )}
+    </ScreenContainer>
   );
 }
+
+const styles = StyleSheet.create({
+  screenContent: {
+    paddingHorizontal: 0,
+  },
+  intro: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.md,
+  },
+  introTitle: {
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize['3xl'].size,
+    lineHeight: theme.typography.fontSize['3xl'].lineHeight,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  introDescription: {
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.base.size,
+    lineHeight: 20,
+    marginTop: theme.spacing.xs,
+  },
+  quickActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.md,
+  },
+  primaryAction: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
+  },
+  primaryActionText: {
+    color: theme.colors.text.inverse,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  secondaryAction: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.md,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    backgroundColor: theme.colors.canvas.primary,
+  },
+  secondaryActionText: {
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.medium,
+  },
+  activityCard: {
+    marginHorizontal: theme.layout.compactPadding,
+    marginBottom: theme.spacing.md,
+    padding: theme.spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+  },
+  activityMain: {
+    flex: 1,
+    gap: theme.spacing.xs,
+  },
+  activityLabel: {
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.sm.size,
+  },
+  activityValue: {
+    color: theme.colors.primary,
+    fontSize: theme.typography.fontSize['2xl'].size,
+    lineHeight: theme.typography.fontSize['2xl'].lineHeight,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  activityRetry: {
+    color: theme.colors.primary,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  activityDivider: {
+    width: 1,
+    height: 40,
+    backgroundColor: theme.colors.border.default,
+    marginHorizontal: theme.spacing.md,
+  },
+  activityPosts: {
+    minWidth: 88,
+    alignItems: 'flex-start',
+  },
+  activityCount: {
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.xl.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  activityCaption: {
+    color: theme.colors.text.tertiary,
+    fontSize: theme.typography.fontSize.xs.size,
+  },
+  activityArrow: {
+    width: 32,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activityError: {
+    color: theme.colors.error,
+    marginHorizontal: theme.layout.compactPadding,
+    marginTop: -theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
+    fontSize: theme.typography.fontSize.sm.size,
+  },
+  searchSection: {
+    paddingHorizontal: theme.layout.compactPadding,
+    marginBottom: theme.spacing.md,
+  },
+  searchBox: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 0,
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.regular,
+  },
+  clearButton: {
+    width: 28,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categories: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingBottom: theme.spacing.md,
+    gap: theme.spacing.sm,
+  },
+  categoryButton: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+  },
+  categoryButtonSelected: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  categoryText: {
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.medium,
+  },
+  categoryTextSelected: {
+    color: theme.colors.text.inverse,
+  },
+  listHeading: {
+    paddingHorizontal: theme.layout.compactPadding,
+    marginBottom: theme.spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: theme.spacing.sm,
+  },
+  listTitle: {
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.xl.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  listCount: {
+    color: theme.colors.text.tertiary,
+    fontSize: theme.typography.fontSize.sm.size,
+  },
+  listContent: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingBottom: theme.layout.tabBarBottom,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.spacing['2xl'],
+  },
+  emptyTitle: {
+    marginTop: theme.spacing.md,
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.lg.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    textAlign: 'center',
+  },
+  emptyDescription: {
+    marginTop: theme.spacing.xs,
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.sm.size,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  retryButton: {
+    marginTop: theme.spacing.md,
+    minHeight: 40,
+    paddingHorizontal: theme.spacing.md,
+    justifyContent: 'center',
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
+  },
+  retryText: {
+    color: theme.colors.text.inverse,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  loadingMore: {
+    paddingVertical: theme.spacing.md,
+  },
+  inlineError: {
+    alignItems: 'center',
+    paddingVertical: theme.spacing.md,
+  },
+  inlineErrorText: {
+    color: theme.colors.error,
+    fontSize: theme.typography.fontSize.sm.size,
+  },
+  loadingContent: {
+    padding: theme.layout.compactPadding,
+    gap: theme.spacing.md,
+  },
+  skeletonTitle: {
+    height: 72,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceContainer,
+  },
+  skeletonActions: {
+    height: 44,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceContainer,
+  },
+  skeletonActivity: {
+    height: 80,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.surfaceContainer,
+  },
+  skeletonSearch: {
+    height: 44,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceContainer,
+  },
+  skeletonCard: {
+    height: 136,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.surfaceContainer,
+  },
+});

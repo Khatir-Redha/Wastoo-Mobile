@@ -1,70 +1,45 @@
 import React, { useEffect, useState } from 'react';
-import {
-  View, Text, ActivityIndicator, TouchableOpacity,
-  ScrollView, SafeAreaView, TextInput,
-  StyleSheet, Platform
-} from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { theme } from '../../../theme/tokens';
-import LoadingScreen from '../../../components/ui/LoadingScreen';
-import PostService, { Post } from '../../../../services/post.service';
-import RequestService, { RequestStatus } from '../../../../services/request.service';
-import ScreenHeader from '../../../components/collector/ScreenHeader';
-import { InlineLoader } from '../../../components/ui/LoadingScreen';
+import { useLocalSearchParams } from 'expo-router';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { getPostQuantities } from '../../../utils/post-quantities';
-import { useToast, ConfirmSheet } from '../../../components/ui';
+import { theme } from '../../../theme/tokens';
+import { LoadingScreen } from '../../../components/ui/LoadingScreen';
+import PostService, { Post } from '../../../../services/post.service';
+import PickupService, { Pickup, PickupStatus } from '../../../../services/pickup.service';
+import { ScreenContainer, ScreenHeader, SectionContainer, ListContainer, useToast } from '../../../components/ui';
+import { normalizeImageUrl } from '../../../utils/image-utils';
 
-interface RequestResponse {
-  id: number;
-  status: RequestStatus;
-}
-
-interface CollectedData {
-  quantity: number;
-  notes?: string;
-}
-
-const getQuantityUnit = (category: string | undefined): string => {
-  const liquidCategories = ['ORGANIC', 'HAZARDOUS'];
-  return liquidCategories.includes(category || '') ? 'L' : 'kg';
+const PICKUP_STATUS_CONFIG: Record<PickupStatus, { label: string; bg: string; text: string }> = {
+  PENDING: { label: 'En attente', bg: theme.colors.status.pending.bg, text: theme.colors.status.pending.text },
+  REQUESTED: { label: 'Demandé', bg: theme.colors.emerald[50], text: theme.colors.emerald[800] },
+  ASSIGNED: { label: 'Assignée', bg: theme.colors.emerald[50], text: theme.colors.emerald[800] },
+  IN_TRANSIT: { label: 'En route', bg: theme.colors.mint[50], text: theme.colors.emerald[800] },
+  COLLECTED_PENDING_VERIFICATION: { label: 'En pesée', bg: theme.colors.status.pending.bg, text: theme.colors.status.pending.text },
+  COMPLETED: { label: 'Collectée', bg: theme.colors.emerald[50], text: theme.colors.emerald[800] },
+  CANCELED: { label: 'Annulée', bg: theme.colors.errorContainer, text: theme.colors.onErrorContainer },
 };
-
-const formatStatus = (s: string) => s.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 
 export default function CollectorPostDetailScreen() {
   const { id } = useLocalSearchParams();
-  const router = useRouter();
   const { showToast } = useToast();
 
   const [post, setPost] = useState<Post | null>(null);
   const [loading, setLoading] = useState(true);
-  const [quantity, setQuantity] = useState('');
-  const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hasPendingRequest, setHasPendingRequest] = useState(false);
-  const [pendingRequest, setPendingRequest] = useState<RequestResponse | null>(null);
-
-  // ConfirmSheet states
-  const [showWithdrawSheet, setShowWithdrawSheet] = useState(false);
+  const [pickups, setPickups] = useState<Pickup[]>([]);
 
   useEffect(() => {
     const loadPost = async () => {
       if (!id) return;
-
       try {
         const postData = await PostService.getPostById(Number(id));
         setPost(postData);
-        console.log('POST DETAIL RAW', JSON.stringify(postData, null, 2));
-        // Check for existing PENDING request
-        const requests = await RequestService.getRequestsForPost(Number(id));
-        const pending = requests.find(r => r.status === RequestStatus.PENDING);
-        if (pending) {
-          setHasPendingRequest(true);
-          setPendingRequest({ id: pending.id, status: pending.status });
-        }
+        const allPickups = await PickupService.getAllPickups();
+        const postPickups = allPickups.filter(p => p.post_id === Number(id));
+        setPickups(postPickups);
       } catch (e) {
         console.error(e);
         setError('Failed to load post details');
@@ -72,7 +47,6 @@ export default function CollectorPostDetailScreen() {
         setLoading(false);
       }
     };
-
     loadPost();
   }, [id]);
 
@@ -82,57 +56,31 @@ export default function CollectorPostDetailScreen() {
   const availableForRequest = quantities.available ?? 0;
   const totalForDisplay = quantities.total ?? 0;
 
-  const handleWithdrawPress = () => {
-    setShowWithdrawSheet(true);
-  };
-
-  const handleWithdrawConfirm = async () => {
-    if (!pendingRequest) return;
-    setSubmitting(true);
-    try {
-      await RequestService.withdrawRequest(pendingRequest.id);
-      setHasPendingRequest(false);
-      setPendingRequest(null);
-      showToast('Request withdrawn', 'success');
-      router.back();
-    } catch (err: any) {
-      showToast(err?.response?.data?.message || 'Failed to withdraw request', 'error');
-    } finally {
-      setSubmitting(false);
-      setShowWithdrawSheet(false);
-    }
-  };
-
-  const handleSubmitRequest = async () => {
-    if (!post || !quantity.trim() || isQuantityUnavailable) return;
-
-    const qty = Number(quantity);
+  const handleRequestPickup = async (pickup: Pickup) => {
+    if (!post) return;
+    const qty = Number(pickup.post?.quantity ?? 0);
     if (isNaN(qty) || qty <= 0) {
-      showToast('Please enter a valid quantity', 'error');
-      return;
-    }
-    if (isQuantityUnavailable) {
       showToast('Unable to request - quantity information is not available.', 'error');
       return;
     }
-    if (qty > availableForRequest) {
-      showToast(`Only ${availableForRequest} ${unit} available`, 'error');
-      return;
-    }
-
     try {
       setSubmitting(true);
-      await RequestService.createRequest({
-        post_id: post.id,
-        requested_quantity: qty,
-        message: message.trim() || undefined,
-      });
-      showToast('Request submitted. You can track it in the Requests tab.', 'success');
-      router.back();
+      await PickupService.requestPickup(pickup.id, qty);
+      showToast('Demande envoyée au fournisseur.', 'success');
+      await refreshData();
     } catch (err: any) {
-      showToast(err?.response?.data?.message || 'Failed to submit request', 'error');
+      showToast(err?.response?.data?.message || 'Failed to request pickup', 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const refreshData = async () => {
+    try {
+      const allPickups = await PickupService.getAllPickups();
+      setPickups(allPickups.filter(p => p.post_id === Number(id)));
+    } catch (e) {
+      console.error(e);
     }
   };
 
@@ -142,31 +90,41 @@ export default function CollectorPostDetailScreen() {
 
   if (error || !post) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <ScreenHeader title={error || 'Post not found'} showBell={false} />
+      <ScreenContainer
+        backgroundColor={theme.colors.canvas.secondary}
+        contentContainerStyle={{ paddingHorizontal: 0 }}
+      >
+        <ScreenHeader
+          title={error || 'Post not found'}
+          showBack={true}
+          showBell={false}
+          backgroundColor={theme.colors.canvas.secondary}
+        />
         <View style={styles.emptyState}>
           <MaterialCommunityIcons name="alert-outline" size={64} color={theme.colors.text.tertiary} />
           <Text style={styles.emptyTitle}>{error || 'Post not found'}</Text>
           <Text style={styles.emptyDesc}>Unable to load post details.</Text>
         </View>
-      </SafeAreaView>
+      </ScreenContainer>
     );
   }
 
   const imageUrl = post.images?.[0]?.url?.trim()
-    ? post.images[0].url.replace('http://', 'https://')
+    ? normalizeImageUrl(post.images[0].url).url
     : null;
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScreenHeader title={post?.title ?? "Post details"} showBack={true} showBell={true} />
-
-      <ScrollView
-        style={styles.content}
-        contentContainerStyle={styles.contentContainer}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Post Image */}
+    <ScreenContainer
+      backgroundColor={theme.colors.canvas.secondary}
+      contentContainerStyle={{ paddingHorizontal: 0 }}
+    >
+      <ScreenHeader
+        title={post?.title ?? 'Post details'}
+        showBack={true}
+        showBell={true}
+        backgroundColor={theme.colors.canvas.secondary}
+      />
+      <ListContainer contentContainerStyle={styles.listContent}>
         <View style={styles.imageSection}>
           {imageUrl ? (
             <Image source={{ uri: imageUrl }} style={styles.postImage} resizeMode="cover" />
@@ -176,11 +134,8 @@ export default function CollectorPostDetailScreen() {
             </View>
           )}
         </View>
-
-        {/* Post Info */}
-        <View style={styles.infoSection}>
+        <SectionContainer title={undefined} paddingHorizontal={0} style={styles.infoCard}>
           <Text style={styles.postTitle}>{post.title}</Text>
-
           <View style={styles.metaRow}>
             <View style={styles.metaItem}>
               <MaterialCommunityIcons name="tag" size={14} color={theme.colors.text.tertiary} />
@@ -189,13 +144,9 @@ export default function CollectorPostDetailScreen() {
             <View style={styles.metaItem}>
               <MaterialCommunityIcons name="package-variant" size={14} color={theme.colors.emerald[600]} />
               {isQuantityUnavailable ? (
-                <Text style={[styles.metaText, { color: theme.colors.text.tertiary }]}>
-                  Quantity unavailable
-                </Text>
+                <Text style={[styles.metaText, { color: theme.colors.text.tertiary }]}>Quantity unavailable</Text>
               ) : availableForRequest === 0 ? (
-                <Text style={[styles.metaText, { color: theme.colors.text.tertiary }]}>
-                  Fully reserved
-                </Text>
+                <Text style={[styles.metaText, { color: theme.colors.text.tertiary }]}>Fully reserved</Text>
               ) : (
                 <Text style={[styles.metaText, { color: theme.colors.emerald[600] }]}>
                   {availableForRequest.toLocaleString()} / {totalForDisplay.toLocaleString()} {unit} available
@@ -203,336 +154,166 @@ export default function CollectorPostDetailScreen() {
               )}
             </View>
           </View>
-
           {post.description && (
             <Text style={styles.description}>{post.description}</Text>
           )}
-        </View>
-
-        {/* Request Form */}
-        {hasPendingRequest && pendingRequest ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Your Request</Text>
-            <View style={styles.statusContainer}>
-              <MaterialCommunityIcons
-                name="clock-outline"
-                size={16}
-                color={theme.colors.gold[500]}
-              />
-              <Text style={styles.pendingText}>
-                Your request is {formatStatus(pendingRequest.status)}
-              </Text>
-            </View>
-
-            {pendingRequest.status === RequestStatus.PENDING && (
-              <TouchableOpacity
-                onPress={handleWithdrawPress}
-                disabled={submitting}
-                style={styles.withdrawButton}
-              >
-                {submitting ? (
-                  <InlineLoader />
-                ) : (
-                  <Text style={styles.withdrawText}>Withdraw Request</Text>
-                )}
-              </TouchableOpacity>
-            )}
-          </View>
-        ) : isQuantityUnavailable ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Quantity Info</Text>
-            <View style={styles.disabledSection}>
-              <MaterialCommunityIcons name="alert-outline" size={24} color={theme.colors.text.tertiary} />
-              <Text style={styles.disabledText}>Quantity unavailable</Text>
-              <Text style={styles.disabledDesc}>
-                Unable to load quantity data from the post.
-              </Text>
-            </View>
-          </View>
-        ) : availableForRequest === 0 ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Availability</Text>
-            <View style={styles.disabledSection}>
-              <Text style={styles.disabledText}>Fully reserved</Text>
-              <Text style={styles.disabledDesc}>
-                All available waste has been reserved. Check back later.
-              </Text>
-            </View>
-          </View>
+        </SectionContainer>
+        {pickups.length > 0 ? (
+          <SectionContainer title="Related pickups" paddingHorizontal={0}>
+            {pickups.map(pickup => {
+              const statusConfig = PICKUP_STATUS_CONFIG[pickup.status] || PICKUP_STATUS_CONFIG.PENDING;
+              const hasCollector = !!pickup.collector_id;
+              return (
+                <View key={pickup.id} style={styles.pickupCard}>
+                  <View style={styles.pickupHeader}>
+                    <Text style={styles.pickupTitle}>Collecte #{pickup.id}</Text>
+                    <View style={[styles.statusBadge, { backgroundColor: statusConfig.bg }]}>
+                      <Text style={[styles.statusText, { color: statusConfig.text }]}>{statusConfig.label}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.pickupMetaRow}>
+                    <View style={styles.pickupQuantity}>
+                      <MaterialCommunityIcons name="scale" size={16} color={theme.colors.text.secondary} />
+                      <Text style={styles.pickupMetaText}>
+                        {pickup.collected_weight != null
+                          ? `${pickup.collected_weight} ${unit} collected`
+                          : 'Quantity not reported'}
+                      </Text>
+                    </View>
+                    <Text style={styles.pickupMetaText}>{hasCollector ? 'Collecteur assigné' : 'Aucun collecteur'}</Text>
+                  </View>
+                  {!hasCollector && pickup.status === PickupStatus.PENDING && (
+                    <TouchableOpacity
+                      onPress={() => handleRequestPickup(pickup)}
+                      disabled={submitting}
+                      style={[styles.requestButton, submitting && styles.requestButtonDisabled]}
+                    >
+                      <Text style={styles.requestButtonText}>Demander cette collecte</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              );
+            })}
+          </SectionContainer>
         ) : (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Send a Request</Text>
-
-            {/* Quantity Breakdown */}
-            <View style={styles.quantityBreakdown}>
-              <Text style={styles.breakdownLabel}>Total: {totalForDisplay.toLocaleString()} {unit}</Text>
-              {quantities.reserved !== null && (
-                <Text style={styles.breakdownLabel}>Reserved: {quantities.reserved.toLocaleString()} {unit}</Text>
-              )}
-              {quantities.collected !== null && (
-                <Text style={styles.breakdownLabel}>Collected: {quantities.collected.toLocaleString()} {unit}</Text>
-              )}
-              <Text style={styles.breakdownLabel}>Available: {availableForRequest.toLocaleString()} {unit}</Text>
+          <SectionContainer title="Related pickups" paddingHorizontal={0}>
+            <View style={styles.disabledSection}>
+              <MaterialCommunityIcons name="truck-outline" size={24} color={theme.colors.text.tertiary} />
+              <Text style={styles.disabledText}>Aucune collecte liée à cette annonce.</Text>
+              <Text style={styles.disabledDesc}>Une collecte doit être planifiée par le fournisseur avant de pouvoir être demandée.</Text>
             </View>
-
-            <View style={styles.inputSection}>
-              <Text style={styles.inputLabel}>Request quantity ({unit})</Text>
-              <TextInput
-                style={styles.quantityInput}
-                value={quantity}
-                onChangeText={setQuantity}
-                placeholder="Enter amount"
-                keyboardType="numeric"
-              />
-            </View>
-
-            <View style={styles.inputSection}>
-              <Text style={styles.inputLabel}>Message (optional)</Text>
-              <TextInput
-                style={styles.messageInput}
-                value={message}
-                onChangeText={setMessage}
-                placeholder="Add a note for the supplier..."
-                multiline
-                numberOfLines={3}
-              />
-            </View>
-
-            {error && (
-              <Text style={styles.errorText}>{error}</Text>
-            )}
-
-            <TouchableOpacity
-              onPress={handleSubmitRequest}
-              disabled={submitting || !quantity.trim()}
-              style={[
-                styles.submitButton,
-                (!quantity.trim() || submitting) && styles.submitButtonDisabled
-              ]}
-            >
-              {submitting ? (
-                <InlineLoader />
-              ) : (
-                <Text style={styles.submitText}>Send Request</Text>
-              )}
-            </TouchableOpacity>
-          </View>
+          </SectionContainer>
         )}
-      </ScrollView>
-
-      {/* ConfirmSheet */}
-      <ConfirmSheet
-        visible={showWithdrawSheet}
-        onClose={() => setShowWithdrawSheet(false)}
-        title="Withdraw Request"
-        message="Are you sure you want to withdraw this request?"
-        confirmText="Withdraw"
-        cancelText="Cancel"
-        onConfirm={handleWithdrawConfirm}
-        loading={submitting}
-        variant="destructive"
-        icon="undo-outline"
-      />
-    </SafeAreaView>
+      </ListContainer>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.colors.canvas.secondary,
+  screen: { flex: 1, backgroundColor: theme.colors.canvas.secondary },
+  contentContainer: { paddingBottom: theme.layout.tabBarBottom },
+  listContent: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingBottom: theme.layout.tabBarBottom,
   },
-  content: {
-    flex: 1,
-  },
-  contentContainer: {
-    paddingBottom: 24,
-  },
-  imageSection: {
-    alignItems: 'center',
-    marginBottom: theme.spacing.xl,
-  },
-  postImage: {
-    width: '100%',
-    height: 200,
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.colors.canvas.tertiary,
-  },
-  imagePlaceholder: {
-    width: '100%',
-    height: 200,
-    borderRadius: theme.radius.xl,
-    backgroundColor: theme.colors.emerald[50],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  infoSection: {
-    paddingHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.xl,
-  },
-  postTitle: {
-    fontSize: theme.typography.fontSize['2xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    marginBottom: theme.spacing.md,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.lg,
-    marginBottom: theme.spacing.md,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  metaText: {
-    fontSize: theme.typography.fontSize.md.size,
-    fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.secondary,
-  },
-  description: {
-    fontSize: theme.typography.fontSize.base.size,
-    fontFamily: theme.typography.fontFamily.regular,
-    color: theme.colors.text.secondary,
-    lineHeight: 20,
-  },
-  section: {
-    paddingHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.xl,
-  },
-  sectionTitle: {
-    fontSize: theme.typography.fontSize.lg.size,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text.primary,
-    marginBottom: theme.spacing.md,
-  },
-  inputSection: {
-    marginBottom: theme.spacing.lg,
-  },
-  inputLabel: {
-    fontSize: theme.typography.fontSize.sm.size,
-    fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.primary,
-    marginBottom: theme.spacing.xs,
-  },
-  quantityInput: {
-    height: 48,
-    paddingHorizontal: theme.spacing.md,
+  imageSection: { marginBottom: theme.spacing.md },
+  postImage: { width: '100%', height: 200, borderRadius: theme.radius.lg, backgroundColor: theme.colors.canvas.tertiary },
+  imagePlaceholder: { width: '100%', height: 200, borderRadius: theme.radius.lg, backgroundColor: theme.colors.emerald[50], alignItems: 'center', justifyContent: 'center' },
+  infoCard: {
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
     borderWidth: 1,
     borderColor: theme.colors.border.default,
-    borderRadius: theme.radius.md,
-    fontSize: theme.typography.fontSize.base.size,
-    backgroundColor: theme.colors.canvas.primary,
   },
-  messageInput: {
-    height: 80,
-    paddingHorizontal: theme.spacing.md,
-    paddingTop: theme.spacing.sm,
+  infoSection: { paddingHorizontal: theme.layout.screenPadding, marginBottom: theme.spacing.xl },
+  postTitle: { fontSize: theme.typography.fontSize['2xl'].size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.text.primary, marginBottom: theme.spacing.md },
+  metaRow: { flexDirection: 'row', gap: theme.spacing.lg, marginBottom: theme.spacing.md },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  metaText: { fontSize: theme.typography.fontSize.md.size, fontFamily: theme.typography.fontFamily.medium, color: theme.colors.text.secondary },
+  description: { fontSize: theme.typography.fontSize.base.size, fontFamily: theme.typography.fontFamily.regular, color: theme.colors.text.secondary, lineHeight: 20 },
+  section: { paddingHorizontal: theme.layout.screenPadding, marginBottom: theme.spacing.xl },
+  sectionTitle: { fontSize: theme.typography.fontSize.lg.size, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.text.primary, marginBottom: theme.spacing.md },
+  inputSection: { marginBottom: theme.spacing.lg },
+  inputLabel: { fontSize: theme.typography.fontSize.sm.size, fontFamily: theme.typography.fontFamily.medium, color: theme.colors.text.primary, marginBottom: theme.spacing.xs },
+  quantityInput: { height: 48, paddingHorizontal: theme.spacing.md, borderWidth: 1, borderColor: theme.colors.border.default, borderRadius: theme.radius.md, fontSize: theme.typography.fontSize.base.size, backgroundColor: theme.colors.canvas.primary },
+  messageInput: { height: 80, paddingHorizontal: theme.spacing.md, paddingTop: theme.spacing.sm, borderWidth: 1, borderColor: theme.colors.border.default, borderRadius: theme.radius.md, fontSize: theme.typography.fontSize.base.size, backgroundColor: theme.colors.canvas.primary, textAlignVertical: 'top' },
+  statusContainer: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: theme.spacing.md, backgroundColor: theme.colors.canvas.primary, borderRadius: theme.radius.md, marginBottom: theme.spacing.md },
+  pendingText: { fontSize: theme.typography.fontSize.md.size, fontFamily: theme.typography.fontFamily.medium, color: theme.colors.text.primary },
+  disabledSection: { padding: theme.spacing.lg, backgroundColor: theme.colors.canvas.secondary, borderRadius: theme.radius.md, alignItems: 'center' },
+  disabledText: { fontSize: theme.typography.fontSize.lg.size, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.text.tertiary, marginTop: theme.spacing.sm },
+  disabledDesc: { fontSize: theme.typography.fontSize.sm.size, color: theme.colors.text.tertiary, marginTop: theme.spacing.xs, textAlign: 'center' },
+  quantityBreakdown: { backgroundColor: theme.colors.emerald[50], borderRadius: theme.radius.md, padding: theme.spacing.md, marginBottom: theme.spacing.lg, gap: 4 },
+  breakdownLabel: { fontSize: theme.typography.fontSize.sm.size, fontFamily: theme.typography.fontFamily.medium, color: theme.colors.text.secondary },
+  submitButton: { height: 48, backgroundColor: theme.colors.emerald[500], borderRadius: theme.radius.md, alignItems: 'center', justifyContent: 'center' },
+  submitButtonDisabled: { backgroundColor: theme.colors.text.tertiary },
+  submitText: { fontSize: theme.typography.fontSize.base.size, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.text.inverse },
+  withdrawButton: { height: 48, backgroundColor: theme.colors.error[500], borderRadius: theme.radius.md, alignItems: 'center', justifyContent: 'center' },
+  withdrawText: { fontSize: theme.typography.fontSize.base.size, fontFamily: theme.typography.fontFamily.semiBold, color: theme.colors.text.inverse },
+  emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: theme.spacing.xl, paddingTop: 60 },
+  emptyTitle: { fontSize: theme.typography.fontSize['2xl'].size, fontFamily: theme.typography.fontFamily.bold, color: theme.colors.text.primary, marginTop: theme.spacing.lg, textAlign: 'center' },
+  emptyDesc: { fontSize: theme.typography.fontSize.base.size, color: theme.colors.text.secondary, marginTop: theme.spacing.sm, textAlign: 'center', lineHeight: 20 },
+  errorText: { color: theme.colors.error[500], fontSize: theme.typography.fontSize.sm.size, fontFamily: theme.typography.fontFamily.medium, marginTop: theme.spacing.xs, textAlign: 'center' },
+  pickupCard: {
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.md,
+    padding: theme.spacing.md,
     borderWidth: 1,
     borderColor: theme.colors.border.default,
-    borderRadius: theme.radius.md,
-    fontSize: theme.typography.fontSize.base.size,
-    backgroundColor: theme.colors.canvas.primary,
-    textAlignVertical: 'top',
+    marginBottom: theme.spacing.sm,
   },
-  statusContainer: {
+  pickupHeader: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
-    padding: theme.spacing.md,
-    backgroundColor: theme.colors.canvas.primary,
-    borderRadius: theme.radius.md,
-    marginBottom: theme.spacing.md,
+    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.sm,
   },
-  pendingText: {
-    fontSize: theme.typography.fontSize.md.size,
-    fontFamily: theme.typography.fontFamily.medium,
+  pickupTitle: {
+    flex: 1,
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
     color: theme.colors.text.primary,
   },
-  disabledSection: {
-    padding: theme.spacing.xl,
-    backgroundColor: theme.colors.canvas.primary,
-    borderRadius: theme.radius.xl,
-    alignItems: 'center',
+  statusBadge: {
+    borderRadius: theme.radius.sm,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
   },
-  disabledText: {
-    fontSize: theme.typography.fontSize.lg.size,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text.tertiary,
-    marginTop: theme.spacing.sm,
-  },
-  disabledDesc: {
-    fontSize: theme.typography.fontSize.sm.size,
-    color: theme.colors.text.tertiary,
-    marginTop: theme.spacing.xs,
-    textAlign: 'center',
-  },
-  quantityBreakdown: {
-    backgroundColor: theme.colors.emerald[50],
-    borderRadius: theme.radius.md,
-    padding: theme.spacing.md,
-    marginBottom: theme.spacing.lg,
-    gap: 4,
-  },
-  breakdownLabel: {
-    fontSize: theme.typography.fontSize.sm.size,
+  statusText: {
+    fontSize: theme.typography.fontSize.xs.size,
     fontFamily: theme.typography.fontFamily.medium,
+  },
+  pickupMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    marginBottom: theme.spacing.md,
+  },
+  pickupQuantity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
+  pickupMetaText: {
+    fontSize: theme.typography.fontSize.sm.size,
     color: theme.colors.text.secondary,
   },
-  submitButton: {
-    height: 48,
-    backgroundColor: theme.colors.emerald[500],
-    borderRadius: theme.radius.md,
+  requestButton: {
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: theme.spacing.md,
   },
-  submitButtonDisabled: {
+  requestButtonDisabled: {
     backgroundColor: theme.colors.text.tertiary,
   },
-  submitText: {
-    fontSize: theme.typography.fontSize.base.size,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text.inverse,
-  },
-  withdrawButton: {
-    height: 48,
-    backgroundColor: theme.colors.error[500],
-    borderRadius: theme.radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  withdrawText: {
-    fontSize: theme.typography.fontSize.base.size,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text.inverse,
-  },
-  emptyState: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.xl,
-    paddingTop: 60,
-  },
-  emptyTitle: {
-    fontSize: theme.typography.fontSize['2xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    marginTop: theme.spacing.lg,
-    textAlign: 'center',
-  },
-  emptyDesc: {
-    fontSize: theme.typography.fontSize.base.size,
-    color: theme.colors.text.secondary,
-    marginTop: theme.spacing.sm,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  errorText: {
-    color: theme.colors.error[500],
+  requestButtonText: {
     fontSize: theme.typography.fontSize.sm.size,
-    fontFamily: theme.typography.fontFamily.medium,
-    marginTop: theme.spacing.xs,
-    textAlign: 'center',
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.text.inverse,
   },
 });

@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Platform, StyleSheet, Text, TouchableOpacity } from "react-native";
+import { View, StyleSheet, Text, TouchableOpacity } from "react-native";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, usePathname } from "expo-router";
@@ -8,10 +8,10 @@ import { usePendingRequestsSummary } from "@/hooks/usePendingRequestsSummary";
 
 // Configuration keyed by route name
 const TAB_CONFIG: Record<string, { label: string; icon: string; iconLib: "Feather" | "MaterialCommunityIcons" }> = {
-  index: { label: "Home", icon: "home-variant-outline", iconLib: "MaterialCommunityIcons" },
-  "my-posts": { label: "My Posts", icon: "bar-chart-2", iconLib: "Feather" },
-  requests: { label: "Requests", icon: "clipboard-outline", iconLib: "MaterialCommunityIcons" },
-  profile: { label: "Profile", icon: "user", iconLib: "Feather" },
+  index: { label: "Accueil", icon: "storefront", iconLib: "MaterialCommunityIcons" },
+  "my-posts": { label: "Annonces", icon: "package", iconLib: "Feather" },
+  requests: { label: "Collectes", icon: "truck", iconLib: "MaterialCommunityIcons" },
+  profile: { label: "Profil", icon: "account", iconLib: "MaterialCommunityIcons" },
 };
 
 export default function CustomTabBar() {
@@ -36,51 +36,48 @@ export default function CustomTabBar() {
     router.push("/citizen/create-post");
   };
 
-  // Render slots: [Home, MyPosts, (+), Requests, Profile]
   return (
     <View
       style={[
         styles.tabBar,
-        { paddingBottom: Math.max(insets.bottom, 8) },
+        { paddingBottom: insets.bottom > 0 ? insets.bottom : 8 },
       ]}
     >
       <View style={styles.tabBarInner}>
-        {/* Slot 0: Home */}
+        {/* Slot 0: Accueil */}
         <TabSlot
           routeName="index"
           isFocused={focusedRoute === "index"}
           showBadge={false}
         />
-
-        {/* Slot 1: My Posts */}
+        {/* Slot 1: Annonces (My Posts) */}
         <TabSlot
           routeName="my-posts"
           isFocused={focusedRoute === "my-posts"}
           showBadge={pendingCount > 0}
           badgeCount={pendingCount}
         />
-
-        {/* Slot 2: Plus button (center, not a tab) */}
-        <View style={styles.plusSlot}>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Create new post"
-            onPress={openCreatePost}
-            style={styles.plusButton}
-          >
-            <Feather name="plus" size={28} color={theme.colors.text.inverse} />
-          </TouchableOpacity>
+        {/* Slot 2: Plus button (center, elevated) - FAB floating above */}
+        <View style={styles.fabSlot}>
+          <View style={styles.fabWrapper}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Créer une annonce"
+              onPress={openCreatePost}
+              style={styles.plusButton}
+            >
+              <Feather name="plus" size={28} color={theme.colors.text.inverse} />
+            </TouchableOpacity>
+            <Text style={styles.fabLabel}>Créer</Text>
+          </View>
         </View>
-
-        {/* Slot 3: Requests */}
+        {/* Slot 3: Collectes (Pickups) */}
         <TabSlot
           routeName="requests"
           isFocused={focusedRoute === "requests"}
-          showBadge={pendingCount > 0}
-          badgeCount={pendingCount}
+          showBadge={false}
         />
-
-        {/* Slot 4: Profile */}
+        {/* Slot 4: Profil */}
         <TabSlot
           routeName="profile"
           isFocused={focusedRoute === "profile"}
@@ -104,7 +101,7 @@ function TabSlot({ routeName, isFocused, showBadge = false, badgeCount = 0 }: Ta
 
   if (!config) return null;
 
-  const color = isFocused ? theme.colors.emerald[500] : theme.colors.text.tertiary;
+  const color = isFocused ? theme.colors.primary : theme.colors['on-surface-variant'];
   const IconComponent = config.iconLib === "Feather" ? Feather : MaterialCommunityIcons;
 
   const handlePress = () => {
@@ -129,7 +126,7 @@ function TabSlot({ routeName, isFocused, showBadge = false, badgeCount = 0 }: Ta
         style={styles.tabButton}
       >
         <View style={styles.iconWrapper}>
-          <IconComponent name={config.icon as any} size={24} color={color} />
+          <IconComponent name={config.icon as any} size={22} color={color} />
           {showBadge && (
             <View style={badgeStyle}>
               <Text style={styles.badgeText}>
@@ -148,84 +145,131 @@ function TabSlot({ routeName, isFocused, showBadge = false, badgeCount = 0 }: Ta
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: theme.colors.canvas.primary,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border.default,
-    ...theme.shadows.lg,
-    borderTopLeftRadius: theme.radius.xl,
-    borderTopRightRadius: theme.radius.xl,
-    paddingTop: 4,
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    width: '100%',
+    backgroundColor: 'transparent',
   },
+  
   tabBarInner: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-end",
-    paddingHorizontal: 8,
-    paddingBottom: 4,
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingTop: 16,
+    paddingBottom: 16,
+    minHeight: 72,
+    maxHeight: 72,
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius['2xl'],
+    ...theme.shadows.lg,
+    elevation: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    width: '90%',
+    alignSelf: 'center',
   },
+  
   tabSlot: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  plusSlot: {
+  
+  fabSlot: {
     flex: 1,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "flex-start",
+    marginTop: -18,
   },
+  
+  fabWrapper: {
+    alignItems: "center",
+    gap: 4,
+  },
+  
+  plusButton: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: theme.colors.primary,
+    justifyContent: "center",
+    alignItems: "center",
+    ...theme.shadows.lg,
+    elevation: 10,
+    zIndex: 1,
+  },
+  
+  fabLabel: {
+    fontSize: 9,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.text.inverse,
+    marginTop: 4,
+  },
+  
   tabButton: {
     alignItems: "center",
-    paddingVertical: 2,
-    paddingHorizontal: 4,
-    minHeight: 56,
-    justifyContent: "flex-end",
+    justifyContent: "center",
+    minHeight: 40,
+    paddingHorizontal: 8,
   },
+  
   iconWrapper: {
     position: "relative",
-    marginBottom: 2,
+    marginBottom: 4,
   },
+  
   badge: {
     position: "absolute",
     top: -6,
     right: -6,
-    minWidth: 18,
-    height: 18,
+    minWidth: 20,
+    height: 20,
     backgroundColor: theme.colors.error,
-    borderRadius: 9,
+    borderRadius: 10,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 4,
     borderWidth: 2,
     borderColor: theme.colors.canvas.primary,
   },
+  
   badgeLarge: {
     minWidth: 24,
     paddingHorizontal: 6,
   },
+  
   badgeText: {
     color: theme.colors.text.inverse,
     fontSize: 10,
     fontFamily: theme.typography.fontFamily.bold,
     lineHeight: 12,
   },
+  
   tabLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.tertiary,
+    color: theme.colors['on-surface-variant'],
     textAlign: "center",
   },
+  
   tabLabelActive: {
-    color: theme.colors.emerald[500],
-    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.primary,
+    fontFamily: theme.typography.fontFamily.bold,
   },
-  plusButton: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: theme.colors.emerald[500],
-    justifyContent: "center",
-    alignItems: "center",
-    ...theme.shadows.md,
-    marginBottom: Platform.OS === "ios" ? 6 : 2,
+  
+  tabBarContainer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: theme.colors.background,
+  },
+  
+  tabBarContainerFull: {
+    width: '100%',
+    backgroundColor: theme.colors.background,
   },
 });

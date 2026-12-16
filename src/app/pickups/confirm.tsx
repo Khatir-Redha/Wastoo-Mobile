@@ -2,9 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import PickupService, { Pickup, PickupStatus } from '../../../services/pickup.service';
+import PickupService, { Pickup } from '../../../services/pickup.service';
 import PostService, { Post } from '../../../services/post.service';
-import api from '../../../lib/api';
 import { theme } from '../../theme/tokens';
 
 export default function ConfirmPickupScreen() {
@@ -20,17 +19,12 @@ export default function ConfirmPickupScreen() {
   useEffect(() => {
     const load = async () => {
       try {
-        const res = await api.get('/pickup');
-        const foundPickup = res.data.find((p: Pickup) => p.id.toString() === id);
-        if (foundPickup) {
-          setPickup(foundPickup);
-          const postData = await PostService.getPostById(foundPickup.post_id);
-          setPost(postData);
-          // Pre-fill with requested quantity if available
-          if (foundPickup.request?.requested_quantity) {
-            setWeight(foundPickup.request.requested_quantity.toString());
-          }
-        }
+        const pickupId = Array.isArray(id) ? Number(id[0]) : Number(id);
+        if (isNaN(pickupId)) return;
+        const foundPickup = await PickupService.getPickupById(pickupId);
+        setPickup(foundPickup);
+        const postData = await PostService.getPostById(foundPickup.post_id);
+        setPost(postData);
       } catch (err) {
         console.error(err);
       } finally {
@@ -51,18 +45,15 @@ export default function ConfirmPickupScreen() {
       return;
     }
 
-    // Verify weight doesn't exceed requested quantity
-    if (pickup?.request?.requested_quantity && weightNum > pickup.request.requested_quantity) {
-      Alert.alert('Error', `Collected weight (${weightNum}) cannot exceed requested quantity (${pickup.request.requested_quantity}).`);
+    // Verify weight doesn't exceed post total
+    if (post?.quantity && weightNum > post.quantity) {
+      Alert.alert('Error', `Collected weight (${weightNum}) cannot exceed post total (${post.quantity}).`);
       return;
     }
 
     setActionLoading(true);
     try {
-      await PickupService.updatePickup(Number(id), {
-        status: PickupStatus.COMPLETED,
-        collected_weight: weightNum,
-      } as any);
+      await PickupService.validateCompletedPickup(Number(id), weightNum);
 
       Alert.alert('Success', 'Pickup Completed Successfully', [
         { text: 'Return to Dashboard', onPress: () => router.push('/pickups') }
@@ -94,7 +85,6 @@ export default function ConfirmPickupScreen() {
     );
   }
 
-  const requestedQty = pickup.request?.requested_quantity || 0;
   const unit = post?.category && ['ORGANIC', 'HAZARDOUS'].includes(post.category) ? 'L' : 'kg';
 
   return (
@@ -142,12 +132,12 @@ export default function ConfirmPickupScreen() {
           </Text>
         </TouchableOpacity>
 
-        {pickup.request && (
+        {pickup.collected_weight !== null && pickup.collected_weight !== undefined && (
           <View style={styles.infoBox}>
             <View style={styles.infoRow}>
-              <MaterialCommunityIcons name="package-variant" size={18} color={theme.colors.text.tertiary} />
+              <MaterialCommunityIcons name="scale" size={18} color={theme.colors.text.tertiary} />
               <Text style={styles.infoText}>
-                Requested: {requestedQty} {unit}
+                Collected weight: {pickup.collected_weight} {unit}
               </Text>
             </View>
             {post?.quantity && (

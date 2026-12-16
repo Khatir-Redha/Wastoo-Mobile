@@ -1,606 +1,1519 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import React, { useEffect, useState, useCallback } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Pressable,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
+  ActivityIndicator,
   View,
+  Text,
+  StyleSheet,
   FlatList,
   RefreshControl,
   TouchableOpacity,
+  Platform,
+  Image,
 } from 'react-native';
 import { useAuth } from '../../../../context/AuthProvider';
 import { theme } from '../../../theme/tokens';
-import RequestService, { Request, RequestStatus } from '../../../../services/request.service';
-import PostService from '../../../../services/post.service';
 import PickupService, { Pickup, PickupStatus } from '../../../../services/pickup.service';
-import NotificationBell from '../../../components/NotificationBell';
-import { usePendingRequestsSummary } from '@/hooks/usePendingRequestsSummary';
-import { getPostQuantities } from '../../../utils/post-quantities';
-import { ConfirmSheet, Toast, useToast } from '../../../components/ui';
+import { normalizeImageUrl, getFallbackImageUrl } from '../../../utils/image-utils';
+import { ScreenContainer, ScreenHeader } from '../../../components/ui';
 
-type Segment = 'incoming' | 'pickups';
+const COMPACT_HORIZONTAL_PADDING = theme.layout.compactPadding;
 
-const REQUEST_STATUS_STYLES: Record<RequestStatus, { bg: string; text: string; icon: string }> = {
-  PENDING: { bg: '#FFF8E1', text: '#F59E0B', icon: 'clock-outline' },
-  ACCEPTED: { bg: '#EFF6FF', text: '#3B82F6', icon: 'check-circle-outline' },
-  REJECTED: { bg: '#FEF2F2', text: '#EF4444', icon: 'close-circle-outline' },
-  WITHDRAWN: { bg: '#F4F4F4', text: '#6D7A6E', icon: 'undo-outline' },
+const ACTIVE_STATUSES: PickupStatus[] = [
+  PickupStatus.PENDING,
+  PickupStatus.REQUESTED,
+  PickupStatus.ASSIGNED,
+  PickupStatus.IN_TRANSIT,
+];
+
+const COMPLETED_STATUSES: PickupStatus[] = [
+  PickupStatus.COMPLETED,
+  PickupStatus.CANCELED,
+];
+
+const PICKUP_STATUS_CONFIG: Record<PickupStatus, { 
+  label: string; 
+  bg: string; 
+  text: string;
+  icon: string;
+  dotColor: string;
+} > = {
+  PENDING: { 
+    label: 'En attente', 
+    bg: '#FFF8E1', 
+    text: '#F59E0B',
+    icon: 'clock-outline',
+    dotColor: '#F59E0B',
+  },
+  REQUESTED: { 
+    label: 'Demandé', 
+    bg: '#E8F8EE', 
+    text: '#1E5631',
+    icon: 'clipboard-outline',
+    dotColor: '#1E5631',
+  },
+  ASSIGNED: { 
+    label: 'Confirmée', 
+    bg: '#E8F8EE', 
+    text: '#087F5B',
+    icon: 'truck-outline',
+    dotColor: '#087F5B',
+  },
+  IN_TRANSIT: { 
+    label: 'En route', 
+    bg: '#FFF4E6', 
+    text: '#E67E22',
+    icon: 'truck-fast-outline',
+    dotColor: '#E67E22',
+  },
+  COLLECTED_PENDING_VERIFICATION: { 
+    label: 'En pesée', 
+    bg: '#F5F3FF', 
+    text: '#8B5CF6',
+    icon: 'package-variant-closed',
+    dotColor: '#8B5CF6',
+  },
+  COMPLETED: { 
+    label: 'Collectée', 
+    bg: '#E8F8EE', 
+    text: '#1E5631',
+    icon: 'check-circle-outline',
+    dotColor: '#1E5631',
+  },
+  CANCELED: { 
+    label: 'Annulée', 
+    bg: '#FEF2F2', 
+    text: '#EF4444',
+    icon: 'cancel-outline',
+    dotColor: '#EF4444',
+  }
 };
 
-const PICKUP_STATUS_STYLES: Record<PickupStatus, { bg: string; text: string; icon: string }> = {
-  PENDING: { bg: '#FFF8E1', text: '#F59E0B', icon: 'clipboard-outline' },
-  REQUESTED: { bg: '#E8F8EE', text: '#1E5631', icon: 'clipboard-outline' },
-  ASSIGNED: { bg: '#EFF6FF', text: '#3B82F6', icon: 'truck-outline' },
-  IN_TRANSIT: { bg: '#F5F3FF', text: '#8B5CF6', icon: 'truck-fast-outline' },
-  COLLECTED_PENDING_VERIFICATION: { bg: '#FFF4E6', text: '#E67E22', icon: 'package-variant-closed' },
-  COMPLETED: { bg: '#E8F8EE', text: '#1E5631', icon: 'check-circle-outline' },
-  CANCELED: { bg: '#FEF2F2', text: '#EF4444', icon: 'cancel-outline' },
-};
-
-const formatStatus = (s: string) => s.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
-
-const getQuantityUnit = (category: string) => {
-  const liquidCategories = ['ORGANIC', 'HAZARDOUS'];
-  return liquidCategories.includes(category) ? 'L' : 'kg';
-};
-
-export default function CitizenRequestsScreen() {
+export default function CitizenCollectesScreen() {
   const router = useRouter();
+  const { filter: routeFilter } = useLocalSearchParams<{ filter?: string | string[] }>();
   const { user } = useAuth();
-  const firstName = user?.name?.split(' ')[0] || 'Supplier';
-  const { refresh: refreshPending } = usePendingRequestsSummary();
-  const { showToast } = useToast();
-
-  const [activeSegment, setActiveSegment] = useState<Segment>('incoming');
-  const [requests, setRequests] = useState<Request[]>([]);
+  const userId = user?.id;
+  
   const [pickups, setPickups] = useState<Pickup[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  
+  // Filter state
+  const [activeFilter, setActiveFilter] = useState<'all' | 'in_progress' | 'completed'>(() => {
+    const filter = Array.isArray(routeFilter) ? routeFilter[0] : routeFilter;
+    return filter === 'in_progress' || filter === 'completed' ? filter : 'all';
+  });
 
-  // ConfirmSheet states
-  const [showAcceptSheet, setShowAcceptSheet] = useState(false);
-  const [showRejectSheet, setShowRejectSheet] = useState(false);
-  const [pendingRequest, setPendingRequest] = useState<Request | null>(null);
-  const [actionLoading, setActionLoading] = useState(false);
+  const loadPickups = useCallback(async (isRefresh = false) => {
+    if (userId == null) {
+      setPickups([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
 
-  const loadAllData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
 
     try {
-      // Load incoming requests
-      const myPosts = await PostService.getMyPosts();
-      const postIds = myPosts.map(p => p.id);
-
-      if (postIds.length === 0) {
-        setRequests([]);
-      } else {
-        const allRequests = await Promise.all(
-          postIds.map(postId => RequestService.getRequestsForPost(postId))
-        );
-        const flattened = allRequests.flat().sort((a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        );
-        setRequests(flattened);
-      }
-
-      // Load pickups
-      const allPickups = await PickupService.getAllPickups();
-      const myPickups = allPickups.filter(p => p.owner_id === user?.id);
-      myPickups.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      const myPickups = await PickupService.getMyOwnedPickups();
       setPickups(myPickups);
-
     } catch (err: any) {
-      console.error('Failed to load data:', err);
-      setError(err?.response?.data?.message || 'Failed to load data');
+      console.error('Failed to load pickups:', err);
+      setError(err?.response?.data?.message || 'Échec du chargement des données');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
-    loadAllData(false);
-  }, [loadAllData]);
+    loadPickups(false);
+  }, [loadPickups]);
 
-  const handleRefresh = () => {
-    refreshPending();
-    loadAllData(true);
-  };
+  const handleRefresh = () => loadPickups(true);
 
-  const handleAcceptPress = (request: Request) => {
-    setPendingRequest(request);
-    setShowAcceptSheet(true);
-  };
-
-  const handleRejectPress = (request: Request) => {
-    setPendingRequest(request);
-    setShowRejectSheet(true);
-  };
-
-  const handleAcceptConfirm = async () => {
-    if (!pendingRequest) return;
-    setActionLoading(true);
-    try {
-      const updatedRequest = await RequestService.updateRequestStatus(pendingRequest.id, RequestStatus.ACCEPTED);
-      if (updatedRequest.status === RequestStatus.ACCEPTED) {
-        setRequests(prev => prev.map(r => r.id === pendingRequest.id ? { ...r, status: RequestStatus.ACCEPTED, pickup: updatedRequest.pickup } : r));
-        await refreshPending();
-        showToast('Request accepted. A pickup was created.', 'success');
-      } else {
-        showToast('Failed to accept request', 'error');
-      }
-    } catch (err: any) {
-      showToast(err?.response?.data?.message || 'Failed to accept request', 'error');
-    } finally {
-      setActionLoading(false);
-      setShowAcceptSheet(false);
-      setPendingRequest(null);
+  // Filter pickups based on active filter
+  const filteredPickups = useMemo(() => {
+    if (activeFilter === 'in_progress') {
+      return pickups.filter(p => ACTIVE_STATUSES.includes(p.status as PickupStatus));
     }
-  };
-
-  const handleRejectConfirm = async () => {
-    if (!pendingRequest) return;
-    setActionLoading(true);
-    try {
-      const updatedRequest = await RequestService.updateRequestStatus(pendingRequest.id, RequestStatus.REJECTED);
-      if (updatedRequest.status === RequestStatus.REJECTED) {
-        setRequests(prev => prev.map(r => r.id === pendingRequest.id ? { ...r, status: RequestStatus.REJECTED } : r));
-        await refreshPending();
-        showToast('Request rejected', 'success');
-      } else {
-        showToast('Failed to reject request', 'error');
-      }
-    } catch (err: any) {
-      showToast(err?.response?.data?.message || 'Failed to reject request', 'error');
-    } finally {
-      setActionLoading(false);
-      setShowRejectSheet(false);
-      setPendingRequest(null);
+    if (activeFilter === 'completed') {
+      return pickups.filter(p => COMPLETED_STATUSES.includes(p.status as PickupStatus));
     }
+    return pickups;
+  }, [pickups, activeFilter]);
+
+  // Calculate summary statistics
+  const stats = useMemo(() => {
+    const activeCount = pickups.filter(p => ACTIVE_STATUSES.includes(p.status as PickupStatus)).length;
+    const completedCount = pickups.filter(p => p.status === PickupStatus.COMPLETED).length;
+    const historyCount = pickups.filter(p => COMPLETED_STATUSES.includes(p.status as PickupStatus)).length;
+    const totalWeight = pickups
+      .filter(p => p.status === PickupStatus.COMPLETED)
+      .reduce((sum, p) => sum + (p.collected_weight || 0), 0);
+    const totalCount = pickups.length;
+    
+    return {
+      total: totalCount,
+      activeCount,
+      completedCount,
+      historyCount,
+      totalWeight,
+    };
+  }, [pickups]);
+
+  // Scheduled pickups this week
+  const scheduledThisWeek = useMemo(() => {
+    const now = new Date();
+    const weekFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    return pickups.filter(p => {
+      if (!p.scheduled_date) return false;
+      const scheduled = new Date(p.scheduled_date);
+      return scheduled >= now && scheduled <= weekFromNow && ACTIVE_STATUSES.includes(p.status as PickupStatus);
+    }).length;
+  }, [pickups]);
+
+  const pickupLotInfo = useMemo(() => {
+    const pickupsByPost = new Map<number, Pickup[]>();
+    for (const pickup of pickups) {
+      const postPickups = pickupsByPost.get(pickup.post_id) ?? [];
+      postPickups.push(pickup);
+      pickupsByPost.set(pickup.post_id, postPickups);
+    }
+
+    const infoByPickupId = new Map<number, { index: number; total: number }>();
+    for (const postPickups of pickupsByPost.values()) {
+      postPickups.forEach((pickup, index) => {
+        infoByPickupId.set(pickup.id, { index: index + 1, total: postPickups.length });
+      });
+    }
+    return infoByPickupId;
+  }, [pickups]);
+
+  const formatTime = (dateString?: string, timeString?: string) => {
+    if (!dateString) return timeString || 'À confirmer';
+    const date = new Date(dateString);
+    const day = date.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+    if (timeString) return `${day} ${timeString}`;
+    return day;
   };
 
-  // Filter requests - only show PENDING for incoming segment
-  const filteredRequests = requests.filter(r => r.status === RequestStatus.PENDING);
-
-  // Filter pickups - grouped by status
-  const activePickups = pickups.filter(p =>
-    p.status === PickupStatus.PENDING ||
-    p.status === PickupStatus.REQUESTED ||
-    p.status === PickupStatus.ASSIGNED ||
-    p.status === PickupStatus.IN_TRANSIT
-  );
-  const completedPickups = pickups.filter(p =>
-    p.status === PickupStatus.COMPLETED ||
-    p.status === PickupStatus.CANCELED
-  );
-
-  const renderRequestCard = ({ item }: { item: Request }) => {
-    const statusStyle = REQUEST_STATUS_STYLES[item.status as RequestStatus] || REQUEST_STATUS_STYLES.PENDING;
-    const postTitle = item.post?.title || 'Unknown Post';
-    const postCategory = item.post?.category || 'Unknown';
-    const requestedQty = item.requested_quantity;
-
-    // Use getPostQuantities to derive available quantity when not provided by API
-    const postQuantities = getPostQuantities(item.post || null);
-    const availableQty = postQuantities.available ?? 0;
-    const totalQty = postQuantities.total ?? 0;
-    const unit = getQuantityUnit(postCategory || '');
-    const imageUrl = item.post?.images?.[0]?.url?.trim()
-      ? item.post.images[0].url.replace('http://', 'https://')
-      : null;
-    const collectorName = item.collector?.name || 'Unknown Collector';
-
-    const canAccept = item.status === RequestStatus.PENDING && requestedQty <= availableQty;
-
-    return (
-      <Pressable onPress={() => router.push(`/citizen/request/${item.id}`)} style={styles.requestCard} accessibilityRole="button">
-        <View style={styles.cardHeader}>
-          <View style={[{ backgroundColor: statusStyle.bg }, styles.statusBadge]}>
-            <MaterialCommunityIcons name={statusStyle.icon as any} size={16} color={statusStyle.text} />
-            <Text style={{ color: statusStyle.text, ...styles.statusText }}>
-              {formatStatus(item.status)}
-            </Text>
-          </View>
-          <Text style={styles.dateText}>
-            {new Date(item.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-          </Text>
-        </View>
-
-        <View style={styles.cardContent}>
-          {imageUrl && (
-            <View style={styles.imageWrapper}>
-              <View style={styles.imagePlaceholder}>
-                <MaterialCommunityIcons name="recycle" size={24} color={statusStyle.text} />
-              </View>
-            </View>
-          )}
-
-          <View style={styles.infoWrapper}>
-            <Text style={styles.postTitle} numberOfLines={2}>{postTitle}</Text>
-            <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <MaterialCommunityIcons name="account" size={14} color={theme.colors.text.tertiary} />
-                <Text style={styles.metaText}>{collectorName}</Text>
-              </View>
-              <View style={styles.metaItem}>
-                <MaterialCommunityIcons name="scale" size={14} color={theme.colors.text.tertiary} />
-                <Text style={styles.metaText}>
-                  {requestedQty} {unit} requested · {availableQty} {unit} available
-                </Text>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {item.status === RequestStatus.PENDING && (
-          <View style={styles.actionBar}>
-            {!canAccept && (
-              <Text style={styles.warningText}>
-                Exceeds available quantity
-              </Text>
-            )}
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                handleRejectPress(item);
-              }}
-              style={styles.rejectButton}
-              accessibilityLabel="Reject request"
-              disabled={actionLoading}
-            >
-              <Text style={styles.rejectButtonText}>Reject</Text>
-            </Pressable>
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                handleAcceptPress(item);
-              }}
-              disabled={!canAccept || actionLoading}
-              style={[styles.acceptButton, (!canAccept || actionLoading) && styles.acceptButtonDisabled]}
-              accessibilityLabel="Accept request"
-            >
-              <MaterialCommunityIcons name="check" size={16} color="#FFFFFF" />
-              <Text style={styles.acceptButtonText}>Accept</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {item.status === RequestStatus.ACCEPTED && item.pickup && (
-          <View style={styles.actionBar}>
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                router.push(`/pickups/${item.pickup!.id}`);
-              }}
-              style={styles.viewPickupButton}
-              accessibilityLabel="View pickup details"
-            >
-              <MaterialCommunityIcons name="truck-outline" size={16} color={theme.colors.emerald[600]} />
-              <Text style={styles.viewPickupButtonText}>View Pickup</Text>
-            </Pressable>
-          </View>
-        )}
-      </Pressable>
-    );
-  };
-
+  // Each pickup is a distinct record, even when several share a parent post.
   const renderPickupCard = (pickup: Pickup) => {
-    const statusStyle = PICKUP_STATUS_STYLES[pickup.status] || PICKUP_STATUS_STYLES.PENDING;
+    const statusConfig = PICKUP_STATUS_CONFIG[pickup.status] || PICKUP_STATUS_CONFIG.PENDING;
     const post = pickup.post;
-    const unit = getQuantityUnit(post?.category || '');
-    const collectedWeight = pickup.collected_weight;
-    const postTitle = post?.title || 'Unknown Post';
-
-    let rawUrl = post?.images?.[0]?.url?.trim();
-    if (!rawUrl) {
-      rawUrl = 'https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80';
-    } else if (rawUrl.includes('cloudinary.com') && rawUrl.startsWith('http://')) {
-      rawUrl = rawUrl.replace('http://', 'https://');
+    let rawUrl: string | undefined;
+    if (post?.images?.[0]) {
+      const img = post.images[0];
+      rawUrl = typeof img === 'string' ? img : (img as any)?.url;
     }
+    const imageUrl = rawUrl ? normalizeImageUrl(rawUrl).url || getFallbackImageUrl() : getFallbackImageUrl();
+    const lotInfo = pickupLotInfo.get(pickup.id);
+    const quantityLabel = pickup.collected_weight != null
+      ? `${pickup.collected_weight} kg collectés`
+      : 'Poids de ce passage à confirmer';
+    const scheduledDisplay = pickup.scheduled_date
+      ? formatTime(pickup.scheduled_date, pickup.start_time)
+      : pickup.start_time || 'Date à confirmer';
 
     return (
       <TouchableOpacity
-        activeOpacity={0.8}
-        onPress={() => router.push(`/pickups/${pickup.id}`)}
-        style={styles.pickupCard}
+        onPress={() => router.push(`/pickups/${pickup.id}?returnTo=%2Fcitizen%2Frequests&returnFilter=${activeFilter}`)}
+        style={styles.redesignedPickupCard}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={`Collecte ${pickup.id}, ${statusConfig.label}, ${post?.title || 'annonce sans titre'}. Voir les détails.`}
       >
-        <View style={styles.cardHeader}>
-          <View style={[{ backgroundColor: statusStyle.bg }, styles.statusBadge]}>
-            <MaterialCommunityIcons name={statusStyle.icon as any} size={16} color={statusStyle.text} />
-            <Text style={{ color: statusStyle.text, ...styles.statusText }}>
-              {formatStatus(pickup.status)}
+        <View style={styles.redesignedCardHeader}>
+          <View style={styles.redesignedCardHeading}>
+            <Text style={styles.redesignedCategory} numberOfLines={1}>
+              {post?.category || 'Matière recyclable'}
+            </Text>
+            <Text style={styles.redesignedPostReference} numberOfLines={1}>
+              Annonce #{post?.id ?? '—'}
+              {lotInfo && lotInfo.total > 1 ? ` · Lot ${lotInfo.index}/${lotInfo.total}` : ''}
             </Text>
           </View>
-          <Text style={styles.dateText}>
-            {pickup.scheduled_date
-              ? new Date(pickup.scheduled_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-              : 'ASAP'}
-          </Text>
+          <View style={[styles.redesignedStatus, { backgroundColor: statusConfig.bg }]}>
+            <View style={[styles.redesignedStatusDot, { backgroundColor: statusConfig.dotColor }]} />
+            <Text style={[styles.redesignedStatusText, { color: statusConfig.text }]}>
+              {statusConfig.label}
+            </Text>
+          </View>
         </View>
 
-        <View style={styles.cardContent}>
-          <View style={styles.imageWrapper}>
-            <View style={styles.imagePlaceholder}>
-              <MaterialCommunityIcons name="recycle" size={24} color={statusStyle.text} />
+        <View style={styles.redesignedCardBody}>
+          <View style={styles.redesignedImageFrame}>
+            <Image
+              source={{ uri: imageUrl }}
+              style={styles.redesignedPickupImage}
+              resizeMode="cover"
+            />
+          </View>
+          <View style={styles.redesignedCardDetails}>
+            <Text style={styles.redesignedPickupTitle} numberOfLines={2}>
+              {post?.title || 'Annonce sans titre'}
+            </Text>
+            <View style={styles.redesignedMetaRow}>
+              <MaterialCommunityIcons name="scale" size={16} color={theme.colors.text.tertiary} />
+              <Text style={styles.redesignedMetaText} numberOfLines={1}>{quantityLabel}</Text>
+            </View>
+            <View style={styles.redesignedMetaRow}>
+              <MaterialCommunityIcons name="calendar-blank-outline" size={16} color={theme.colors.text.tertiary} />
+              <Text style={styles.redesignedMetaText} numberOfLines={1}>{scheduledDisplay}</Text>
             </View>
           </View>
+        </View>
 
-          <View style={styles.infoWrapper}>
-            <Text style={styles.postTitle} numberOfLines={2}>{postTitle}</Text>
-            <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <MaterialCommunityIcons name="calendar" size={14} color={theme.colors.text.tertiary} />
-                <Text style={styles.metaText}>
-                  {pickup.scheduled_date
-                    ? new Date(pickup.scheduled_date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
-                    : 'ASAP'}
-                </Text>
-              </View>
-              {pickup.start_time && (
-                <View style={styles.metaItem}>
-                  <MaterialCommunityIcons name="clock" size={14} color={theme.colors.text.tertiary} />
-                  <Text style={styles.metaText}>{pickup.start_time} - {pickup.end_time}</Text>
-                </View>
-              )}
-              {collectedWeight !== null && (
-                <View style={styles.metaItem}>
-                  <MaterialCommunityIcons name="scale" size={14} color={theme.colors.success} />
-                  <Text style={styles.metaText}>{collectedWeight} {unit} collected</Text>
-                </View>
-              )}
-            </View>
+        <View style={styles.redesignedCardFooter}>
+          <View style={styles.redesignedMetaRow}>
+            <MaterialCommunityIcons name="map-marker-outline" size={16} color={theme.colors.text.tertiary} />
+            <Text style={styles.redesignedLocation} numberOfLines={2}>
+              {post?.address || 'Adresse non renseignée'}
+            </Text>
+          </View>
+          <View style={styles.redesignedCardDivider} />
+          <View style={styles.redesignedDetailsLink}>
+            <Text style={styles.redesignedDetailsText}>Voir les détails</Text>
+            <MaterialCommunityIcons name="chevron-right" size={20} color={theme.colors.primary} />
           </View>
         </View>
       </TouchableOpacity>
     );
   };
 
-  // Segments
-  const segments: Segment[] = ['incoming', 'pickups'];
-  const segmentLabels: Record<Segment, string> = { incoming: 'Incoming', pickups: 'Pickups' };
-
-  // Empty state components for different segments
-  const EmptyIncomingRequests = () => (
-    <View style={styles.emptyState}>
-      <MaterialCommunityIcons
-        name="clipboard-outline"
-        size={56}
-        color={theme.colors.text.tertiary}
-      />
-      <Text style={styles.emptyTitle}>No incoming requests</Text>
-      <Text style={styles.emptyDescription}>
-        When collectors request your posts, they&apos;ll appear here.
-      </Text>
-    </View>
-  );
-
   const EmptyPickups = () => (
-    <View style={styles.emptyState}>
-      <MaterialCommunityIcons
-        name="package-variant-closed"
-        size={56}
-        color={theme.colors.text.tertiary}
-      />
-      <Text style={styles.emptyTitle}>No pickups yet</Text>
-      <Text style={styles.emptyDescription}>
-        Pickups will appear when collectors accept your requests.
+    <View style={styles.redesignedEmptyState}>
+      <View style={styles.redesignedEmptyIcon}>
+        <MaterialCommunityIcons name="truck-outline" size={28} color={theme.colors.primary} />
+      </View>
+      <Text style={styles.redesignedEmptyTitle}>
+        {pickups.length > 0 ? 'Aucune collecte dans ce filtre' : 'Aucun passage pour le moment'}
       </Text>
+      <Text style={styles.redesignedEmptyDescription}>
+        {pickups.length > 0
+          ? 'Essayez une autre sélection pour retrouver vos collectes.'
+          : 'Les collectes organisées pour vos annonces apparaîtront ici avec leur statut et leur suivi.'}
+      </Text>
+      {pickups.length === 0 ? (
+        <>
+          <TouchableOpacity
+            onPress={() => router.push('/citizen/create-post')}
+            style={styles.redesignedEmptyPrimary}
+            accessibilityRole="button"
+          >
+            <MaterialCommunityIcons name="plus" size={20} color={theme.colors.onPrimary} />
+            <Text style={styles.redesignedEmptyPrimaryText}>Créer une annonce</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push('/citizen/my-posts')}
+            style={styles.redesignedEmptySecondary}
+            accessibilityRole="button"
+          >
+            <Text style={styles.redesignedEmptySecondaryText}>Voir mes annonces</Text>
+          </TouchableOpacity>
+        </>
+      ) : null}
     </View>
   );
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <View style={styles.header}>
-          <View style={styles.heading}>
-            <Text style={styles.title}>Hello, {firstName}!</Text>
-            <Text style={styles.subtitle}>Collection requests</Text>
-          </View>
-          <NotificationBell />
+      <ScreenContainer
+        backgroundColor={theme.colors.background}
+        contentContainerStyle={{ paddingHorizontal: 0 }}
+      >
+        <ScreenHeader
+          title="Mes collectes"
+          variant="citizen"
+          showBell
+          backgroundColor={theme.colors.background}
+        />
+        <View style={styles.redesignedLoading}>
+          <ActivityIndicator size="small" color={theme.colors.primary} />
+          <Text style={styles.redesignedLoadingText}>Chargement de vos collectes…</Text>
         </View>
-        <ScrollView contentContainerStyle={styles.loadingList} showsVerticalScrollIndicator={false}>
-          {[1, 2, 3].map(i => (
-            <View key={i} style={styles.skeletonCard}>
-              <View style={styles.skeletonHeader}>
-                <View style={styles.skeletonBadge} />
-                <View style={styles.skeletonDate} />
-              </View>
-              <View style={styles.skeletonContent}>
-                <View style={styles.skeletonLine} />
-                <View style={styles.skeletonShortLine} />
-                <View style={styles.skeletonMeta} />
-              </View>
-            </View>
-          ))}
-        </ScrollView>
-      </SafeAreaView>
+      </ScreenContainer>
     );
   }
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <View style={styles.header}>
-        <View style={styles.heading}>
-          <Text style={styles.title}>Hello, {firstName}!</Text>
-          <Text style={styles.subtitle}>Collection requests</Text>
-        </View>
-        <NotificationBell />
-      </View>
+    <ScreenContainer
+      backgroundColor={theme.colors.background}
+      contentContainerStyle={{ paddingHorizontal: 0 }}
+    >
+      <ScreenHeader
+        title="Mes collectes"
+        variant="citizen"
+        showBell
+        backgroundColor={theme.colors.background}
+      />
 
-      {/* Segment Control */}
-      <View style={styles.segmentContainer}>
-        {segments.map((segment) => (
-          <TouchableOpacity
-            key={segment}
-            onPress={() => setActiveSegment(segment)}
-            style={[
-              styles.segmentButton,
-              activeSegment === segment && styles.segmentButtonActive
-            ]}
-          >
-            <Text style={[
-              styles.segmentText,
-              activeSegment === segment && styles.segmentTextActive
-            ]}>
-              {segmentLabels[segment]}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <FlatList
+        style={styles.pickupsList}
+        contentContainerStyle={styles.redesignedListContent}
+        data={filteredPickups}
+        keyExtractor={(item) => String(item.id)}
+        renderItem={({ item }) => renderPickupCard(item)}
+        ListHeaderComponent={
+          <View style={styles.redesignedListHeader}>
+            <View style={styles.redesignedSummaryRow}>
+              <View style={styles.redesignedSummaryMetric}>
+                <Text style={styles.redesignedSummaryValue}>{stats.activeCount}</Text>
+                <Text style={styles.redesignedSummaryLabel}>En cours</Text>
+              </View>
+              <View style={styles.redesignedSummaryDivider} />
+              <View style={styles.redesignedSummaryMetric}>
+                <Text style={styles.redesignedSummaryValue}>{stats.completedCount}</Text>
+                <Text style={styles.redesignedSummaryLabel}>Terminées</Text>
+              </View>
+              <View style={styles.redesignedSummaryDivider} />
+              <View style={styles.redesignedSummaryMetric}>
+                <Text style={styles.redesignedSummaryValue}>
+                  {stats.totalWeight}<Text style={styles.redesignedSummaryUnit}> kg</Text>
+                </Text>
+                <Text style={styles.redesignedSummaryLabel}>Collectés</Text>
+              </View>
+            </View>
 
-      {error && (
-        <View style={styles.errorBanner}>
-          <MaterialCommunityIcons name="alert-circle-outline" size={18} color={theme.colors.error} />
-          <Text style={styles.errorText}>{error}</Text>
-          <Pressable onPress={handleRefresh} style={styles.retryButton}>
-            <Text style={styles.retryText}>Retry</Text>
-          </Pressable>
-        </View>
-      )}
+            {scheduledThisWeek > 0 && (
+              <View style={styles.redesignedScheduleNote}>
+                <MaterialCommunityIcons name="calendar-check-outline" size={16} color={theme.colors.primary} />
+                <Text style={styles.redesignedScheduleText}>
+                  {scheduledThisWeek} prévue{scheduledThisWeek > 1 ? 's' : ''} cette semaine
+                </Text>
+              </View>
+            )}
 
-      {activeSegment === 'incoming' ? (
-        <FlatList
-          data={filteredRequests}
-          keyExtractor={item => item.id.toString()}
-          renderItem={renderRequestCard}
-          contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              tintColor={theme.colors.emerald[500]}
-            />
-          }
-          ListEmptyComponent={activeSegment === 'incoming' ? <EmptyIncomingRequests /> : <EmptyPickups />}
-        />
-      ) : (
-        <View style={styles.pickupContainer}>
-          {pickups.length === 0 ? (
-            <EmptyPickups />
-          ) : (
-            <>
-              {activePickups.length > 0 && (
-                <View style={styles.pickupSection}>
-                  <Text style={styles.sectionTitle}>Active Pickups</Text>
-                  {activePickups.map((pickup) => (
-                    <React.Fragment key={pickup.id}>
-                      {renderPickupCard(pickup)}
-                    </React.Fragment>
-                  ))}
-                </View>
-              )}
-              {completedPickups.length > 0 && (
-                <View style={styles.pickupSection}>
-                  <Text style={styles.sectionTitle}>Completed</Text>
-                  {completedPickups.map((pickup) => (
-                    <React.Fragment key={pickup.id}>
-                      {renderPickupCard(pickup)}
-                    </React.Fragment>
-                  ))}
-                </View>
-              )}
-            </>
-          )}
-        </View>
-      )}
+            <View style={styles.redesignedFilterTabs}>
+              <TouchableOpacity
+                onPress={() => setActiveFilter('all')}
+                style={[styles.redesignedFilterTab, activeFilter === 'all' && styles.redesignedFilterTabActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: activeFilter === 'all' }}
+              >
+                <Text style={[styles.redesignedFilterText, activeFilter === 'all' && styles.redesignedFilterTextActive]}>
+                  Toutes {stats.total}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setActiveFilter('in_progress')}
+                style={[styles.redesignedFilterTab, activeFilter === 'in_progress' && styles.redesignedFilterTabActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: activeFilter === 'in_progress' }}
+              >
+                <Text style={[styles.redesignedFilterText, activeFilter === 'in_progress' && styles.redesignedFilterTextActive]}>
+                  En cours {stats.activeCount}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setActiveFilter('completed')}
+                style={[styles.redesignedFilterTab, activeFilter === 'completed' && styles.redesignedFilterTabActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: activeFilter === 'completed' }}
+              >
+                <Text style={[styles.redesignedFilterText, activeFilter === 'completed' && styles.redesignedFilterTextActive]}>
+                  Historique {stats.historyCount}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
-      {/* ConfirmSheets */}
-      {pendingRequest && (
-        <>
-          <ConfirmSheet
-            visible={showAcceptSheet}
-            onClose={() => { setShowAcceptSheet(false); setPendingRequest(null); }}
-            title="Accept Request"
-            message={`Accept ${pendingRequest.collector?.name || 'collector'}'s request for ${pendingRequest.requested_quantity} ${['ORGANIC', 'HAZARDOUS'].includes(pendingRequest.post?.category || '') ? 'L' : 'kg'} of "${pendingRequest.post?.title || 'Unknown Post'}"?`}
-            confirmText="Accept"
-            cancelText="Cancel"
-            onConfirm={handleAcceptConfirm}
-            loading={actionLoading}
-            variant="default"
-            icon="check-circle-outline"
+            <View style={styles.redesignedMultiPickupNote}>
+              <MaterialCommunityIcons name="information-outline" size={16} color={theme.colors.text.tertiary} />
+              <Text style={styles.redesignedMultiPickupText}>
+                Une annonce peut correspondre à plusieurs passages indépendants.
+              </Text>
+            </View>
+          </View>
+        }
+        ListEmptyComponent={error ? (
+          <View style={styles.redesignedErrorState}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={24} color={theme.colors.error} />
+            <Text style={styles.redesignedErrorText}>{error}</Text>
+            <TouchableOpacity onPress={handleRefresh} style={styles.redesignedRetryButton} accessibilityRole="button">
+              <Text style={styles.redesignedRetryText}>Réessayer</Text>
+            </TouchableOpacity>
+          </View>
+        ) : <EmptyPickups />}
+        ListFooterComponent={error && filteredPickups.length > 0 ? (
+          <View style={styles.errorBanner}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={18} color={theme.colors.error} />
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity onPress={handleRefresh} style={styles.retryButton}>
+              <Text style={styles.retryText}>Réessayer</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={theme.colors.primary}
           />
-
-          <ConfirmSheet
-            visible={showRejectSheet}
-            onClose={() => { setShowRejectSheet(false); setPendingRequest(null); }}
-            title="Reject Request"
-            message={`Reject ${pendingRequest.collector?.name || 'collector'}'s request for ${pendingRequest.requested_quantity} ${['ORGANIC', 'HAZARDOUS'].includes(pendingRequest.post?.category || '') ? 'L' : 'kg'} of "${pendingRequest.post?.title || 'Unknown Post'}"?`}
-            confirmText="Reject"
-            cancelText="Cancel"
-            onConfirm={handleRejectConfirm}
-            loading={actionLoading}
-            variant="destructive"
-            icon="close-circle-outline"
-          />
-        </>
-      )}
-
-      <Toast visible={false} message="" />
-    </SafeAreaView>
+        }
+      />
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  pickupsList: {
+    flex: 1,
+  },
+  pickupsContent: {
+    flexGrow: 1,
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
+    paddingBottom: theme.layout.tabBarBottom,
+  },
   screen: {
     flex: 1,
-    backgroundColor: theme.colors.canvas.secondary,
+    backgroundColor: theme.colors.background,
   },
+  
+  // Fixed Header
   header: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 56,
+    paddingTop: Platform.OS === 'ios' ? 20 : 0,
+    backgroundColor: theme.colors.surface,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 10,
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
+    zIndex: 50,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.outline + '20',
+  },
+  
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  
+  logoWrapper: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  logoText: {
+    fontSize: 18,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.primary,
+    letterSpacing: -0.5,
+  },
+  
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  
+  headerIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  profileAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  // Scroll content
+  scrollContent: {
+    flex: 1,
+    paddingTop: theme.spacing.md,
+    paddingBottom: 100,
+  },
+  
+  // Top Section
+  topSection: {
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
     paddingBottom: 8,
   },
-  heading: {
-    flex: 1,
+  
+  topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  title: {
-    color: theme.colors.forest[500],
+  
+  pageTitle: {
+    fontSize: 24,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.onSurface,
+    letterSpacing: -0.5,
+  },
+  
+  pageSubtitle: {
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.onSurfaceVariant,
+    marginTop: 2,
+  },
+  
+  calendarIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: theme.colors.secondaryContainer + '80',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  scheduledPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: theme.colors.primaryFixed + '99',
+  },
+  
+  pulseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.colors.primary,
+  },
+  
+  pillText: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.onPrimaryFixed,
+  },
+  
+  // Summary Grid
+  summaryGrid: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
+    paddingBottom: 16,
+  },
+  
+  summaryCard: {
+    flex: 1,
+    flexDirection: 'column',
+    justifyContent: 'space-between',
+    padding: 16,
+    borderRadius: 24,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    shadowColor: theme.colors.shadowDark,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  
+  summaryCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  
+  summaryIconWrapperInProgress: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.secondaryFixed + '80',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  summaryIconWrapperCompleted: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.primary + '1A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  summaryIconWrapperTotal: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.tertiaryFixed + '80',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  summaryValue: {
     fontSize: 22,
     fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.primary,
   },
-  subtitle: {
-    marginTop: 3,
-    color: theme.colors.text.secondary,
-    fontSize: 13,
-    fontFamily: theme.typography.fontFamily.regular,
+  
+  summaryValueUnit: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.medium,
+    color: theme.colors.onSurfaceVariant,
+    marginLeft: 2,
   },
-  segmentContainer: {
+  
+  summaryCardBottom: {
+    marginTop: 8,
+  },
+  
+  summaryLabel: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.onSurfaceVariant,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  
+  summarySubLabel: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.medium,
+    color: theme.colors.secondary,
+    marginTop: 1,
+  },
+  
+  // Filter Tabs
+  filterTabsContainer: {
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
+    paddingBottom: 12,
+  },
+  
+  filterTabs: {
     flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    alignItems: 'center',
+    gap: 6,
+    padding: 4,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceContainerHigh + 'B3',
   },
-  segmentButton: {
+  
+  filterTab: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    alignItems: 'center',
+  },
+  
+  filterTabActive: {
+    backgroundColor: theme.colors.primaryContainer,
+    shadowColor: theme.colors.shadowDark,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  
+  filterTabText: {
+    fontSize: 13,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
+  
+  filterTabTextActive: {
+    color: theme.colors.onPrimary,
+  },
+  
+  // Multi-pickup notice
+  multiPickupNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
+    paddingVertical: 10,
+    marginBottom: 8,
+    borderRadius: 16,
+    backgroundColor: theme.colors.surfaceContainerHigh + '99',
+  },
+  
+  multiPickupText: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.onSurfaceVariant,
+    flex: 1,
+  },
+  
+  // List Content
+  listContent: {
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
+    paddingBottom: 24,
+    gap: 12,
+  },
+  
+  // Pickup Card
+  pickupCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: 24,
+    padding: 16,
+    shadowColor: theme.colors.shadowDark,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+    gap: 12,
+  },
+  
+  postMetaHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingBottom: 8,
+    borderBottomWidth: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: theme.colors.surfaceContainerLow,
+  },
+  
+  postMetaLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  
+  postMetaText: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.onSurfaceVariant,
+  },
+  
+  lotBadge: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.primary,
+  },
+  
+  mainDetails: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  
+  imageWrapper: {
+    position: 'relative',
+    width: 80,
+    height: 80,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: theme.colors.surfaceContainerHigh,
+  },
+  
+  pickupImage: {
+    width: '100%',
+    height: '100%',
+  },
+  
+  quantityBadge: {
+    position: 'absolute',
+    bottom: 4,
+    right: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceContainerLowest + 'E6',
+  },
+  
+  quantityBadgeText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.primary,
+  },
+  
+  detailsContent: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'column',
+    justifyContent: 'space-between',
+  },
+  
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    alignSelf: 'flex-start',
+  },
+  
+  statusText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  
+  materialInfo: {
+    gap: 4,
+  },
+  
+  materialTitle: {
+    fontSize: 16,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.onSurface,
+  },
+  
+  locationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  
+  locationText: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.onSurfaceVariant,
+  },
+  
+  // Collector Section
+  collectorSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 4,
+    paddingHorizontal: 4,
+  },
+  
+  collectorInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  
+  collectorAvatarWrapper: {
+    position: 'relative',
+    flexShrink: 0,
+  },
+  
+  collectorAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+  },
+  
+  collectorAvatarPlaceholder: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.colors.surfaceContainerHigh,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  collectorDetails: {
+    minWidth: 0,
+  },
+  
+  collectorNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  
+  collectorName: {
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.onSurface,
+  },
+  
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  
+  ratingText: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.onSurface,
+  },
+  
+  vehicleText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.onSurfaceVariant,
+  },
+  
+  contactButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  // Action Button
+  actionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+  },
+  
+  actionButtonPrimary: {
+    backgroundColor: theme.colors.primary,
+    shadowColor: theme.colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  
+  actionButtonSecondary: {
+    backgroundColor: theme.colors.surfaceContainer,
+  },
+  
+  actionButtonText: {
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.bold,
+  },
+  
+  actionButtonTextPrimary: {
+    color: theme.colors.onPrimary,
+  },
+  
+  actionButtonTextSecondary: {
+    color: theme.colors.onSurface,
+  },
+  
+  // Empty State (rendered inside the list's 12dp gutter)
+  emptyStateContainer: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 8,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
+    justifyContent: 'center',
+    paddingHorizontal: 0,
+    paddingVertical: 24,
+    position: 'relative',
   },
-  segmentButtonActive: {
-    borderBottomColor: theme.colors.emerald[500],
+  
+  emptyBlob1: {
+    position: 'absolute',
+    top: -48,
+    right: -48,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: theme.colors.primaryContainer + '33',
   },
-  segmentText: {
-    fontSize: 14,
-    fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.tertiary,
+  
+  emptyBlob2: {
+    position: 'absolute',
+    bottom: -40,
+    left: -40,
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: theme.colors.secondaryContainer + '33',
   },
-  segmentTextActive: {
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.emerald[500],
+  
+  emptyIllustration: {
+    position: 'relative',
+    width: 176,
+    height: 160,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 4,
   },
-  errorBanner: {
-    marginHorizontal: 16,
+  
+  ecoBag: {
+    position: 'absolute',
+    left: 24,
+    bottom: 24,
+    width: 44,
+    height: 56,
+  },
+  
+  ecoBagBody: {
+    position: 'absolute',
+    left: 8,
+    bottom: 0,
+    width: 28,
+    height: 40,
+    backgroundColor: theme.colors.tertiaryFixed,
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+  },
+  
+  ecoBagHandle: {
+    position: 'absolute',
+    left: 14,
+    top: -8,
+    width: 16,
+    height: 16,
+    borderWidth: 3,
+    borderColor: theme.colors.tertiaryFixedDim,
+    borderBottomWidth: 0,
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+  },
+  
+  ecoBagSymbol: {
+    position: 'absolute',
+    left: 10,
+    bottom: 12,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: theme.colors.surfaceContainerLowest + 'E6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  electricVan: {
+    position: 'absolute',
+    right: 12,
+    bottom: 8,
+    width: 56,
+    height: 40,
+  },
+  
+  vanBody: {
+    position: 'absolute',
+    left: 0,
+    bottom: 0,
+    width: 44,
+    height: 28,
+    backgroundColor: theme.colors.primary,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+  },
+  
+  vanCabin: {
+    position: 'absolute',
+    left: 32,
+    top: -8,
+    width: 24,
+    height: 16,
+    backgroundColor: theme.colors.primary,
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+  },
+  
+  vanWheel1: {
+    position: 'absolute',
+    left: 6,
+    bottom: -4,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: theme.colors.onSurface,
+  },
+  
+  vanWheel2: {
+    position: 'absolute',
+    right: 6,
+    bottom: -4,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: theme.colors.onSurface,
+  },
+  
+  vanLeaf: {
+    position: 'absolute',
+    left: 14,
+    top: -2,
+    width: 14,
+    height: 10,
+    backgroundColor: theme.colors.mint[400],
+    borderRadius: 4,
+  },
+  
+  sparkle1: {
+    position: 'absolute',
+    left: 72,
+    top: 8,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: theme.colors.primary,
+  },
+  
+  sparkle2: {
+    position: 'absolute',
+    right: 8,
+    top: 16,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: theme.colors.secondaryFixedDim,
+  },
+  
+  sparkle3: {
+    position: 'absolute',
+    left: 12,
+    top: 8,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: theme.colors.tertiaryFixedDim,
+  },
+  
+  emptyTitle: {
+    fontSize: 18,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.onSurface,
     marginTop: 8,
+    textAlign: 'center',
+  },
+  
+  emptyDescription: {
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.onSurfaceVariant,
+    marginTop: 6,
+    textAlign: 'center',
+    lineHeight: 20,
+    maxWidth: 280,
+  },
+  
+  motivationBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceContainer,
+  },
+  
+  motivationText: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.primary,
+  },
+  
+  howItWorksCard: {
+    marginTop: 20,
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: 24,
+    padding: 16,
+    gap: 12,
+  },
+  
+  howItWorksHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  
+  howItWorksIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: theme.colors.secondaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  
+  howItWorksTitle: {
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.onSurface,
+  },
+  
+  stepsBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+  },
+  
+  stepsBadgeText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.primary,
+  },
+  
+  stepsList: {
+    paddingTop: 4,
+    gap: 10,
+  },
+  
+  stepRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  
+  stepNumber: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: theme.colors.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    marginTop: 2,
+    shadowColor: theme.colors.shadowDark,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  
+  stepNumberText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.onPrimary,
+  },
+  
+  stepContent: {
+    flex: 1,
+    minWidth: 0,
+  },
+  
+  stepTitle: {
+    fontSize: 13,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.onSurface,
+  },
+  
+  stepDesc: {
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.onSurfaceVariant,
+    marginTop: 1,
+    lineHeight: 16,
+  },
+  
+  ctaContainer: {
+    flexDirection: 'column',
+    gap: 10,
+    marginTop: 16,
+    width: '100%',
+    maxWidth: 360,
+  },
+  
+  primaryCTA: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: theme.colors.primary,
+    shadowColor: theme.colors.primary,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 4,
+  },
+  
+  secondaryCTA: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    shadowColor: theme.colors.shadowDark,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  
+  ctaText: {
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.onPrimary,
+  },
+  
+  secondaryCTAText: {
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    color: theme.colors.primary,
+  },
+  
+  // Loading skeletons
+  loadingList: {
+    flexGrow: 1,
+    paddingHorizontal: COMPACT_HORIZONTAL_PADDING,
+    paddingTop: 16,
+    gap: 16,
+  },
+  
+  skeletonSummaryGrid: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  
+  skeletonSummaryCard: {
+    flex: 1,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: 24,
+    padding: 16,
+    gap: 8,
+  },
+  
+  skeletonSummaryIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonSummaryValue: {
+    width: 60,
+    height: 24,
+    borderRadius: 4,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonSummaryLabel: {
+    width: 80,
+    height: 10,
+    borderRadius: 4,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonFilterTabs: {
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceContainerHigh + '99',
+  },
+  
+  skeletonPickupCard: {
+    backgroundColor: theme.colors.surfaceContainerLowest,
+    borderRadius: 24,
+    padding: 16,
+    gap: 12,
+    shadowColor: theme.colors.shadowDark,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  
+  skeletonPostMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    height: 28,
+  },
+  
+  skeletonMainDetails: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  
+  skeletonImage: {
+    width: 80,
+    height: 80,
+    borderRadius: 16,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonDetailsContent: {
+    flex: 1,
+    gap: 8,
+  },
+  
+  skeletonStatusBadge: {
+    width: 120,
+    height: 24,
+    borderRadius: 999,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonMaterialTitle: {
+    width: '60%',
+    height: 18,
+    borderRadius: 4,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonLocationRow: {
+    width: '80%',
+    height: 14,
+    borderRadius: 4,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonCollectorSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 4,
+  },
+  
+  skeletonCollectorAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonCollectorDetails: {
+    flex: 1,
+    gap: 4,
+  },
+  
+  skeletonCollectorName: {
+    width: 100,
+    height: 16,
+    borderRadius: 4,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonVehicleText: {
+    width: 140,
+    height: 12,
+    borderRadius: 4,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonContactButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  skeletonActionButton: {
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: theme.colors.outlineVariant + '80',
+  },
+  
+  // Error banner
+  errorBanner: {
+    marginHorizontal: 0,
+    marginTop: 12,
     padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -610,255 +1523,332 @@ const styles = StyleSheet.create({
     borderColor: '#F2E3C4',
     borderRadius: 12,
   },
+  
   errorText: {
     flex: 1,
     color: '#9B5B12',
     fontSize: 13,
     fontFamily: theme.typography.fontFamily.medium,
   },
+  
   retryButton: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    backgroundColor: theme.colors.emerald[500],
+    backgroundColor: theme.colors.primary,
     borderRadius: 8,
   },
+  
   retryText: {
-    color: '#FFFFFF',
+    color: theme.colors.onPrimary,
     fontSize: 12,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
-  loadingList: {
+
+  redesignedListContent: {
     flexGrow: 1,
-    paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingHorizontal: theme.layout.screenPadding,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.layout.tabBarBottom + theme.spacing.lg,
   },
-  listContent: {
-    paddingBottom: 24,
+  redesignedListHeader: {
+    marginBottom: theme.spacing.md,
   },
-  pickupContainer: {
-    flex: 1,
-  },
-  pickupSection: {
-    paddingHorizontal: 16,
-    paddingBottom: 16,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    marginBottom: 12,
-  },
-  requestCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: theme.colors.border.default,
-    borderRadius: theme.radius.xl,
-    marginHorizontal: 16,
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  pickupCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: theme.colors.border.default,
-    borderRadius: theme.radius.xl,
-    marginHorizontal: 16,
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  cardHeader: {
+  redesignedSummaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 14,
+    paddingVertical: theme.spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border.light,
+    borderBottomColor: theme.colors.border.default,
   },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  statusText: {
-    fontSize: 11,
-    fontFamily: theme.typography.fontFamily.semiBold,
-  },
-  dateText: {
-    color: theme.colors.text.tertiary,
-    fontSize: 11,
-    fontFamily: theme.typography.fontFamily.medium,
-  },
-  cardContent: {
-    flexDirection: 'row',
-    padding: 14,
-    gap: 12,
-  },
-  imageWrapper: {
-    width: 64,
-    height: 64,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.canvas.tertiary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  imagePlaceholder: {
-    position: 'absolute',
-  },
-  infoWrapper: {
+  redesignedSummaryMetric: {
     flex: 1,
-    justifyContent: 'center',
-  },
-  postTitle: {
-    fontSize: 15,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text.primary,
-    marginBottom: 6,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  metaItem: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: theme.spacing.xs,
   },
-  metaText: {
-    fontSize: 12,
-    fontFamily: theme.typography.fontFamily.medium,
+  redesignedSummaryDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: theme.colors.border.default,
+  },
+  redesignedSummaryValue: {
+    color: theme.colors.primary,
+    fontSize: 20,
+    lineHeight: 24,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  redesignedSummaryUnit: {
     color: theme.colors.text.secondary,
-  },
-  actionBar: {
-    padding: 14,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border.light,
-    flexDirection: 'row',
-    gap: 12,
-    alignItems: 'center',
-  },
-  warningText: {
-    color: theme.colors.error,
     fontSize: 12,
     fontFamily: theme.typography.fontFamily.medium,
-    marginRight: 8,
   },
-  rejectButton: {
-    flex: 1,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: theme.colors.error,
-    borderRadius: theme.radius.md,
-    alignItems: 'center',
-    minHeight: 44,
+  redesignedSummaryLabel: {
+    color: theme.colors.text.secondary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: theme.typography.fontFamily.medium,
   },
-  rejectButtonText: {
-    color: theme.colors.error,
-    fontSize: 13,
-    fontFamily: theme.typography.fontFamily.semiBold,
-  },
-  acceptButton: {
-    flex: 1,
+  redesignedScheduleNote: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    backgroundColor: theme.colors.emerald[500],
-    borderRadius: theme.radius.md,
-    minHeight: 44,
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.md,
   },
-  acceptButtonDisabled: {
-    backgroundColor: theme.colors.text.tertiary,
-  },
-  acceptButtonText: {
-    color: '#FFFFFF',
+  redesignedScheduleText: {
+    color: theme.colors.text.secondary,
     fontSize: 13,
-    fontFamily: theme.typography.fontFamily.semiBold,
+    fontFamily: theme.typography.fontFamily.medium,
   },
-  viewPickupButton: {
-    flex: 1,
+  redesignedFilterTabs: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: theme.colors.emerald[500],
+    gap: theme.spacing.xs,
+    marginTop: theme.spacing.md,
+    padding: theme.spacing.xs,
     borderRadius: theme.radius.md,
-    minHeight: 44,
+    backgroundColor: theme.colors.surfaceContainerLow,
   },
-  viewPickupButtonText: {
-    color: theme.colors.emerald[600],
-    fontSize: 13,
-    fontFamily: theme.typography.fontFamily.semiBold,
-  },
-  emptyState: {
+  redesignedFilterTab: {
     flex: 1,
+    minHeight: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 32,
-    paddingVertical: 48,
+    paddingHorizontal: theme.spacing.xs,
+    borderRadius: theme.radius.sm,
   },
-  emptyTitle: {
-    marginTop: 16,
-    color: theme.colors.forest[500],
-    fontSize: 18,
-    fontFamily: theme.typography.fontFamily.semiBold,
+  redesignedFilterTabActive: {
+    backgroundColor: theme.colors.primary,
   },
-  emptyDescription: {
-    marginTop: 6,
-    color: theme.colors.text.tertiary,
-    fontSize: 14,
+  redesignedFilterText: {
+    color: theme.colors.text.secondary,
+    fontSize: 12,
+    fontFamily: theme.typography.fontFamily.medium,
     textAlign: 'center',
-    fontFamily: theme.typography.fontFamily.regular,
-    lineHeight: 20,
   },
-  skeletonCard: {
-    marginBottom: 12,
+  redesignedFilterTextActive: {
+    color: theme.colors.onPrimary,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  redesignedMultiPickupNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.md,
+  },
+  redesignedMultiPickupText: {
+    flex: 1,
+    color: theme.colors.text.tertiary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: theme.typography.fontFamily.regular,
+  },
+  redesignedPickupCard: {
+    gap: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+    padding: theme.spacing.md,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.canvas.primary,
     borderWidth: 1,
     borderColor: theme.colors.border.default,
-    borderRadius: theme.radius.xl,
-    overflow: 'hidden',
-    backgroundColor: '#FFFFFF',
   },
-  skeletonHeader: {
+  redesignedCardHeader: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    padding: 14,
+    gap: theme.spacing.sm,
   },
-  skeletonBadge: {
-    width: 100,
-    height: 24,
-    borderRadius: 999,
-    backgroundColor: '#E5EEE9',
+  redesignedCardHeading: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing.xs,
   },
-  skeletonDate: {
-    width: 70,
-    height: 14,
-    borderRadius: 4,
-    backgroundColor: '#E5EEE9',
+  redesignedCategory: {
+    color: theme.colors.primary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: theme.typography.fontFamily.semiBold,
   },
-  skeletonContent: {
-    padding: 14,
-    gap: 8,
+  redesignedPostReference: {
+    color: theme.colors.text.tertiary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: theme.typography.fontFamily.regular,
   },
-  skeletonLine: {
-    height: 18,
-    borderRadius: 4,
-    backgroundColor: '#E5EEE9',
-    width: '70%',
+  redesignedStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radius.full,
   },
-  skeletonShortLine: {
-    width: '40%',
+  redesignedStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: theme.radius.full,
   },
-  skeletonMeta: {
-    height: 16,
-    borderRadius: 4,
-    backgroundColor: '#E5EEE9',
-    width: '50%',
+  redesignedStatusText: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  redesignedCardBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+  },
+  redesignedImageFrame: {
+    width: 76,
+    height: 76,
+    flexShrink: 0,
+    overflow: 'hidden',
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceContainerLow,
+  },
+  redesignedPickupImage: {
+    width: '100%',
+    height: '100%',
+  },
+  redesignedCardDetails: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing.sm,
+  },
+  redesignedPickupTitle: {
+    color: theme.colors.text.primary,
+    fontSize: 16,
+    lineHeight: 22,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  redesignedMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+  },
+  redesignedMetaText: {
+    flex: 1,
+    color: theme.colors.text.secondary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: theme.typography.fontFamily.regular,
+  },
+  redesignedCardFooter: {
+    gap: theme.spacing.sm,
+  },
+  redesignedLocation: {
+    flex: 1,
+    color: theme.colors.text.secondary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: theme.typography.fontFamily.regular,
+  },
+  redesignedCardDivider: {
+    height: 1,
+    backgroundColor: theme.colors.border.default,
+  },
+  redesignedDetailsLink: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  redesignedDetailsText: {
+    color: theme.colors.primary,
+    fontSize: 13,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  redesignedEmptyState: {
+    alignItems: 'center',
+    paddingHorizontal: theme.spacing.md,
+    paddingTop: theme.spacing['2xl'],
+    paddingBottom: theme.spacing.xl,
+  },
+  redesignedEmptyIcon: {
+    width: 56,
+    height: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceContainerLow,
+  },
+  redesignedEmptyTitle: {
+    marginTop: theme.spacing.md,
+    color: theme.colors.text.primary,
+    fontSize: 18,
+    lineHeight: 24,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    textAlign: 'center',
+  },
+  redesignedEmptyDescription: {
+    maxWidth: 300,
+    marginTop: theme.spacing.sm,
+    color: theme.colors.text.secondary,
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: theme.typography.fontFamily.regular,
+    textAlign: 'center',
+  },
+  redesignedEmptyPrimary: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.lg,
+    paddingHorizontal: theme.spacing.lg,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.primary,
+  },
+  redesignedEmptyPrimaryText: {
+    color: theme.colors.onPrimary,
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  redesignedEmptySecondary: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: theme.spacing.xs,
+    paddingHorizontal: theme.spacing.md,
+  },
+  redesignedEmptySecondaryText: {
+    color: theme.colors.primary,
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  redesignedLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.md,
+  },
+  redesignedLoadingText: {
+    color: theme.colors.text.secondary,
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.medium,
+  },
+  redesignedErrorState: {
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingTop: theme.spacing['2xl'],
+  },
+  redesignedErrorText: {
+    maxWidth: 300,
+    color: theme.colors.text.secondary,
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: theme.typography.fontFamily.medium,
+    textAlign: 'center',
+  },
+  redesignedRetryButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.lg,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.primary,
+  },
+  redesignedRetryText: {
+    color: theme.colors.onPrimary,
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.semiBold,
   },
 });

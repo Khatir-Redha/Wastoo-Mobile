@@ -1,25 +1,25 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { useFocusEffect } from "expo-router";
 import { useAuth } from "../../context/AuthProvider";
-import PostService, { Post } from "../../services/post.service";
-import RequestService, { RequestStatus } from "../../services/request.service";
+import PickupService from "../../services/pickup.service";
 
-export interface PendingRequestsSummary {
+export interface PendingPickupsSummary {
   total: number;
   perPost: Map<number, number>;
 }
 
 export function usePendingRequestsSummary(): {
-  summary: PendingRequestsSummary;
+  summary: PendingPickupsSummary;
   loading: boolean;
   refresh: () => Promise<void>;
 } {
   const { user } = useAuth();
-  const [summary, setSummary] = useState<PendingRequestsSummary>({ total: 0, perPost: new Map() });
+  const [summary, setSummary] = useState<PendingPickupsSummary>({ total: 0, perPost: new Map() });
   const [loading, setLoading] = useState(true);
+  const userId = user?.id;
 
   const load = useCallback(async () => {
-    if (!user) {
+    if (userId == null) {
       setSummary({ total: 0, perPost: new Map() });
       setLoading(false);
       return;
@@ -27,33 +27,22 @@ export function usePendingRequestsSummary(): {
 
     setLoading(true);
     try {
-      const myPosts = await PostService.getMyPosts();
-      const postIds = myPosts.map((p: Post) => p.id);
-
       let total = 0;
       const perPost = new Map<number, number>();
-
-      for (const postId of postIds) {
-        const reqs = await RequestService.getRequestsForPost(postId);
-        const pending = reqs.filter((r) => r.status === RequestStatus.PENDING).length;
-        if (pending > 0) {
-          perPost.set(postId, pending);
-          total += pending;
-        }
+      const pendingPickups = await PickupService.getMyPendingPickupsSummary();
+      for (const { post_id, count } of pendingPickups) {
+        perPost.set(post_id, count);
+        total += count;
       }
 
       setSummary({ total, perPost });
     } catch (e) {
-      console.log("Failed to load pending requests summary:", e);
+      console.log("Failed to load pending pickups summary:", e);
       setSummary({ total: 0, perPost: new Map() });
     } finally {
       setLoading(false);
     }
-  }, [user]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  }, [userId]);
 
   // Refetch when screen focuses
   useFocusEffect(

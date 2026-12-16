@@ -1,300 +1,373 @@
-import React from "react";
-import { View, Text, SafeAreaView, Platform, StyleSheet, ScrollView } from "react-native";
-import { MaterialIcons, Feather } from "@expo/vector-icons";
-import { useAuth } from "../../../../context/AuthProvider";
-import { Button, Card } from "../../../components/ui";
-import { theme } from "../../../theme/tokens";
-import NotificationBell from "../../../components/NotificationBell";
-import BadgesButton from "../../../components/BadgesButton";
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
+import { useAuth } from '../../../../context/AuthProvider';
+import PostService from '../../../../services/post.service';
+import { ScreenContainer, ScreenHeader } from '../../../components/ui';
+import EditProfileModal from '../../../components/profile/EditProfileModal';
+import { theme } from '../../../theme/tokens';
+import { normalizeImageUrl } from '../../../utils/image-utils';
+
+type ProfileStats = {
+  totalPosts: number;
+  activePosts: number;
+};
 
 export default function ProfileScreen() {
   const { logout, user } = useAuth();
+  const router = useRouter();
+  const [stats, setStats] = useState<ProfileStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [editVisible, setEditVisible] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
-  const menuItems = [
-    {
-      icon: "person",
-      title: "Edit Profile",
-      subtitle: "Update your personal information",
-      onPress: () => {},
-    },
-    {
-      icon: "notifications",
-      title: "Notifications",
-      subtitle: "Manage notification preferences",
-      onPress: () => {},
-    },
-    {
-      icon: "location-on",
-      title: "Addresses",
-      subtitle: "Manage your saved addresses",
-      onPress: () => {},
-    },
-    {
-      icon: "help-outline",
-      title: "Help & Support",
-      subtitle: "Get help or contact us",
-      onPress: () => {},
-    },
-    {
-      icon: "info-outline",
-      title: "About",
-      subtitle: "App version and information",
-      onPress: () => {},
-    },
-  ];
+  const loadStats = useCallback(async () => {
+    try {
+      setStatsError(null);
+      const posts = await PostService.getMyPosts();
+      setStats({
+        totalPosts: posts.length,
+        activePosts: posts.filter((post) => post.status === 'OPEN').length,
+      });
+    } catch (reason) {
+      console.error('Failed to load profile activity:', reason);
+      setStatsError(
+        reason instanceof Error ? reason.message : 'Impossible de charger votre activité.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  const avatarUrl = user?.photo ? normalizeImageUrl(user.photo).url : undefined;
+  const initials = user?.name?.trim().charAt(0).toLocaleUpperCase() || 'W';
 
   return (
-    <SafeAreaView
-      style={[styles.safeArea, { paddingTop: Platform.OS === "android" ? 40 : 0 }]}
+    <ScreenContainer
+      backgroundColor={theme.colors.background}
+      contentContainerStyle={styles.screenContent}
     >
+      <ScreenHeader
+        title="Mon profil"
+        variant="citizen"
+        showBell
+        backgroundColor={theme.colors.background}
+      />
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
-        <View style={[styles.header, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
-          <Text style={styles.headerTitle}>Profile</Text>
-          <View style={styles.headerActions}>
-            <BadgesButton />
-            <NotificationBell />
+        <View style={styles.identity}>
+          <View style={styles.avatar}>
+            {avatarUrl && !avatarFailed ? (
+              <Image
+                source={{ uri: avatarUrl }}
+                style={styles.avatarImage}
+                contentFit="cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              <Text style={styles.avatarInitial}>{initials}</Text>
+            )}
+          </View>
+          <View style={styles.identityText}>
+            <Text style={styles.name} numberOfLines={1}>
+              {user?.name?.trim() || 'Profil citoyen'}
+            </Text>
+            {user?.email ? (
+              <Text style={styles.secondaryInfo} numberOfLines={1}>{user.email}</Text>
+            ) : null}
+            {user?.phone ? (
+              <Text style={styles.secondaryInfo} numberOfLines={1}>{user.phone}</Text>
+            ) : null}
           </View>
         </View>
 
-        {/* User Info Card */}
-        <Card variant="elevated" padding="lg" style={styles.userCard}>
-          <View style={styles.avatar}>
-            <MaterialIcons
-              name="person"
-              size={40}
-              color={theme.colors.emerald[700]}
+        <View style={styles.activitySection}>
+          <View style={styles.sectionHeading}>
+            <Text style={styles.sectionTitle}>Votre activité</Text>
+            {loading ? <ActivityIndicator size="small" color={theme.colors.primary} /> : null}
+          </View>
+          <View style={styles.statsCard}>
+            <View style={styles.stat}>
+              <Text style={styles.statValue}>{stats ? stats.totalPosts : '—'}</Text>
+              <Text style={styles.statLabel}>annonces publiées</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.stat}>
+              <Text style={styles.statValue}>{stats ? stats.activePosts : '—'}</Text>
+              <Text style={styles.statLabel}>en ligne</Text>
+            </View>
+          </View>
+          {statsError ? (
+            <View style={styles.statsError}>
+              <Text style={styles.statsErrorText}>{statsError}</Text>
+              <Pressable onPress={() => void loadStats()} accessibilityRole="button">
+                <Text style={styles.retryText}>Réessayer</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Compte</Text>
+          <View style={styles.menu}>
+            <MenuItem
+              icon="account-edit-outline"
+              title="Modifier le profil"
+              subtitle="Nom et téléphone"
+              onPress={() => setEditVisible(true)}
+            />
+            <MenuItem
+              icon="bell-outline"
+              title="Notifications"
+              subtitle="Vos alertes et mises à jour"
+              onPress={() => router.push('/notifications')}
+            />
+            <MenuItem
+              icon="medal-outline"
+              title="Badges et impact"
+              subtitle="Vos récompenses de recyclage"
+              onPress={() => router.push('/citizen/gamification')}
+              last
             />
           </View>
-          <Text style={styles.userName}>{user?.name || "User"}</Text>
-          <Text style={styles.userEmail}>{user?.email || "user@example.com"}</Text>
-          <View style={styles.roleBadge}>
-            <Text style={styles.roleBadgeText}>
-              {user?.role || "CITIZEN"}
-            </Text>
-          </View>
-        </Card>
-
-        {/* Stats Card */}
-        <Card variant="default" padding="lg" style={styles.statsCard}>
-          <View style={styles.statsRow}>
-            <View style={styles.statItem}>
-              <Text style={styles.statValue}>12</Text>
-              <Text style={styles.statLabel}>Posts</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.statItem}>
-              <Text style={styles.statValue}>8</Text>
-              <Text style={styles.statLabel}>Pickups</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.statItem}>
-              <Text style={styles.statValue}>45 kg</Text>
-              <Text style={styles.statLabel}>Recycled</Text>
-            </View>
-          </View>
-        </Card>
-
-        {/* Menu Items */}
-        <View style={styles.menuSection}>
-          <Text style={styles.sectionTitle}>Settings</Text>
-          {menuItems.map((item, index) => (
-            <Card
-              key={index}
-              variant="default"
-              padding="md"
-              style={styles.menuItem}
-            >
-              <View style={styles.menuItemContent}>
-                <View style={styles.menuIconBadge}>
-                  <MaterialIcons
-                    name={item.icon as any}
-                    size={24}
-                    color={theme.colors.emerald[700]}
-                  />
-                </View>
-                <View style={styles.menuTextContainer}>
-                  <Text style={styles.menuTitle}>{item.title}</Text>
-                  <Text style={styles.menuSubtitle}>{item.subtitle}</Text>
-                </View>
-                <Feather
-                  name="chevron-right"
-                  size={20}
-                  color={theme.colors.text.quaternary}
-                />
-              </View>
-            </Card>
-          ))}
         </View>
 
-        {/* Logout Button */}
-        <Button
-          title="Log Out"
-          variant="secondary"
-          size="lg"
+        <Pressable
           onPress={logout}
-          icon={<MaterialIcons name="logout" size={20} color={theme.colors.error} />}
-          iconPosition="left"
           style={styles.logoutButton}
-          textStyle={styles.logoutButtonText}
-        />
-
-        {/* App Version */}
-        <Text style={styles.versionText}>Wasto v1.0.0</Text>
+          accessibilityRole="button"
+        >
+          <MaterialCommunityIcons name="logout" size={20} color={theme.colors.error} />
+          <Text style={styles.logoutText}>Se déconnecter</Text>
+        </Pressable>
       </ScrollView>
-    </SafeAreaView>
+
+      <EditProfileModal
+        visible={editVisible}
+        onClose={() => setEditVisible(false)}
+      />
+    </ScreenContainer>
+  );
+}
+
+function MenuItem({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  last = false,
+}: {
+  icon: keyof typeof MaterialCommunityIcons.glyphMap;
+  title: string;
+  subtitle: string;
+  onPress: () => void;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.menuItem, !last && styles.menuItemBorder]}
+      accessibilityRole="button"
+    >
+      <View style={styles.menuIcon}>
+        <MaterialCommunityIcons name={icon} size={20} color={theme.colors.primary} />
+      </View>
+      <View style={styles.menuCopy}>
+        <Text style={styles.menuTitle}>{title}</Text>
+        <Text style={styles.menuSubtitle}>{subtitle}</Text>
+      </View>
+      <Feather name="chevron-right" size={20} color={theme.colors.text.tertiary} />
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: theme.colors.canvas.secondary,
+  screenContent: {
+    paddingHorizontal: 0,
   },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: theme.spacing['4xl'],
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingTop: theme.spacing.md,
+    paddingBottom: theme.layout.tabBarBottom,
   },
-  header: {
-    paddingHorizontal: theme.spacing.xl,
-    paddingTop: theme.spacing.lg,
-    paddingBottom: theme.spacing.xl,
-    backgroundColor: theme.colors.canvas.secondary,
-  },
-  headerTitle: {
-    fontSize: theme.typography.fontSize['3xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.emerald[700],
-  },
-  headerActions: {
+  identity: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  userCard: {
-    marginHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.xl,
-    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.lg,
   },
   avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: theme.radius.full,
-    backgroundColor: theme.colors.status.completed.bg,
+    width: 64,
+    height: 64,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: theme.spacing.lg,
-  },
-  userName: {
-    fontSize: theme.typography.fontSize['2xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    marginBottom: theme.spacing.xs,
-  },
-  userEmail: {
-    fontSize: theme.typography.fontSize.base.size,
-    fontFamily: theme.typography.fontFamily.regular,
-    color: theme.colors.text.tertiary,
-    marginBottom: theme.spacing.lg,
-  },
-  roleBadge: {
-    backgroundColor: theme.colors.status.completed.bg,
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
+    overflow: 'hidden',
+    backgroundColor: theme.colors.emerald[50],
     borderRadius: theme.radius.full,
   },
-  roleBadgeText: {
-    fontSize: theme.typography.fontSize.sm.size,
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  avatarInitial: {
+    color: theme.colors.emerald[800],
+    fontSize: theme.typography.fontSize['2xl'].size,
     fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.status.completed.text,
-    letterSpacing: 0.5,
   },
-  statsCard: {
-    marginHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.xl,
+  identityText: {
+    flex: 1,
+    gap: theme.spacing.xs,
   },
-  statsRow: {
+  name: {
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.xl.size,
+    lineHeight: theme.typography.fontSize.xl.lineHeight,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  secondaryInfo: {
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.sm.size,
+  },
+  activitySection: {
+    marginTop: theme.spacing.lg,
+  },
+  sectionHeading: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
+    justifyContent: 'space-between',
+    marginBottom: theme.spacing.sm,
   },
-  statItem: {
+  sectionTitle: {
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.lg.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  statsCard: {
+    minHeight: 84,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.lg,
+  },
+  stat: {
     flex: 1,
     alignItems: 'center',
+    gap: theme.spacing.xs,
   },
   statValue: {
+    color: theme.colors.primary,
     fontSize: theme.typography.fontSize['2xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.emerald[700],
-    marginBottom: theme.spacing.xs,
+    fontFamily: theme.typography.fontFamily.semiBold,
   },
   statLabel: {
+    color: theme.colors.text.secondary,
     fontSize: theme.typography.fontSize.sm.size,
-    fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.tertiary,
   },
   statDivider: {
     width: 1,
     height: 40,
     backgroundColor: theme.colors.border.default,
   },
-  menuSection: {
-    paddingHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.xl,
+  statsError: {
+    marginTop: theme.spacing.sm,
+    alignItems: 'center',
+    gap: theme.spacing.xs,
   },
-  sectionTitle: {
-    fontSize: theme.typography.fontSize.lg.size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    marginBottom: theme.spacing.lg,
+  statsErrorText: {
+    color: theme.colors.error,
+    fontSize: theme.typography.fontSize.sm.size,
+    textAlign: 'center',
+  },
+  retryText: {
+    color: theme.colors.primary,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  section: {
+    marginTop: theme.spacing.lg,
+  },
+  menu: {
+    marginTop: theme.spacing.sm,
+    overflow: 'hidden',
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.lg,
   },
   menuItem: {
-    marginBottom: theme.spacing.md,
-  },
-  menuItemContent: {
+    minHeight: 72,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingHorizontal: theme.spacing.md,
   },
-  menuIconBadge: {
-    width: 48,
-    height: 48,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.status.completed.bg,
+  menuItemBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border.default,
+  },
+  menuIcon: {
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: theme.spacing.md,
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.radius.md,
   },
-  menuTextContainer: {
+  menuCopy: {
     flex: 1,
+    gap: theme.spacing.xs,
   },
   menuTitle: {
-    fontSize: theme.typography.fontSize.lg.size,
-    fontFamily: theme.typography.fontFamily.semiBold,
     color: theme.colors.text.primary,
-    marginBottom: 2,
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.medium,
   },
   menuSubtitle: {
-    fontSize: theme.typography.fontSize.sm.size,
-    fontFamily: theme.typography.fontFamily.regular,
     color: theme.colors.text.tertiary,
+    fontSize: theme.typography.fontSize.sm.size,
   },
   logoutButton: {
-    marginHorizontal: theme.spacing.xl,
-    marginBottom: theme.spacing.lg,
-    borderColor: theme.colors.error,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    marginTop: theme.spacing.lg,
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.md,
   },
-  logoutButtonText: {
+  logoutText: {
     color: theme.colors.error,
-  },
-  versionText: {
-    fontSize: theme.typography.fontSize.sm.size,
-    fontFamily: theme.typography.fontFamily.regular,
-    color: theme.colors.text.disabled,
-    textAlign: 'center',
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.medium,
   },
 });

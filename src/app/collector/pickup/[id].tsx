@@ -1,41 +1,49 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View, Text, ActivityIndicator, TouchableOpacity, Alert,
-  ScrollView, SafeAreaView, Platform, StyleSheet
+  View, Text, ActivityIndicator, TouchableOpacity,
+  StyleSheet
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import PickupService, { Pickup, PickupStatus } from '../../../../services/pickup.service';
+import PickupService, { getPickupScheduledAt, Pickup, PickupStatus } from '../../../../services/pickup.service';
 import PostService, { Post } from '../../../../services/post.service';
 import { theme } from '../../../theme/tokens';
-import ScreenHeader from '../../../components/collector/ScreenHeader';
-import Toast from '../../../components/ui/Toast';
-import ConfirmSheet from '../../../components/ui/ConfirmSheet';
+import { ScreenContainer, ScreenHeader, ListContainer, SectionContainer, Toast, ConfirmSheet } from '../../../components/ui';
+import { normalizeImageUrl, getFallbackImageUrl } from '../../../utils/image-utils';
+import { getPostQuantities } from '../../../utils/post-quantities';
 
 // Timeline steps - updated with new statuses
 const TIMELINE = [
   { key: 'PENDING',    label: 'Requested' },
   { key: 'ASSIGNED',  label: 'Assigned' },
-  { key: 'IN_TRANSIT', label: 'In Transit' },
-  { key: 'COLLECTED_PENDING_VERIFICATION', label: 'Awaiting Verification' },
+  { key: 'IN_TRANSIT', label: 'In transit' },
+  { key: 'COLLECTED_PENDING_VERIFICATION', label: 'Awaiting verification' },
   { key: 'COMPLETED', label: 'Completed' },
 ];
 
 const getStatusStyle = (status: string) => {
   switch (status) {
-    case 'PENDING':    return { bg: '#FFF8E1', text: '#F59E0B', label: 'Pending' };
-    case 'ASSIGNED':   return { bg: '#EFF6FF', text: '#3B82F6', label: 'Assigned' };
-    case 'IN_TRANSIT': return { bg: '#F5F3FF', text: '#8B5CF6', label: 'In Transit' };
-    case 'COLLECTED_PENDING_VERIFICATION': return { bg: '#FFF4E6', text: '#E67E22', label: 'Awaiting Verification' };
-    case 'COMPLETED':  return { bg: '#E8F8EE', text: '#1E5631', label: 'Completed' };
-    case 'CANCELED':   return { bg: '#FEF2F2', text: '#EF4444', label: 'Cancelled' };
-    case 'REQUESTED':  return { bg: '#E8F8EE', text: '#1E5631', label: 'Requested' };
-    default:           return { bg: '#F4F4F4', text: '#6D7A6E', label: status };
+    case 'PENDING':    return { bg: theme.colors.status.pending.bg, text: theme.colors.status.pending.text, label: 'Pending' };
+    case 'ASSIGNED':   return { bg: theme.colors.emerald[50], text: theme.colors.emerald[800], label: 'Assigned' };
+    case 'IN_TRANSIT': return { bg: theme.colors.mint[50], text: theme.colors.emerald[800], label: 'In transit' };
+    case 'COLLECTED_PENDING_VERIFICATION': return { bg: theme.colors.status.pending.bg, text: theme.colors.status.pending.text, label: 'Awaiting verification' };
+    case 'COMPLETED':  return { bg: theme.colors.emerald[50], text: theme.colors.emerald[800], label: 'Completed' };
+    case 'CANCELED':   return { bg: theme.colors.errorContainer, text: theme.colors.onErrorContainer, label: 'Cancelled' };
+    case 'REQUESTED':  return { bg: theme.colors.emerald[50], text: theme.colors.emerald[800], label: 'Requested' };
+    default:           return { bg: theme.colors.surfaceContainer, text: theme.colors.text.secondary, label: status };
   }
 };
 
-const formatStatus = (s: string) => s.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+const formatScheduleDate = (value: string | null | undefined) => {
+  if (!value || Number.isNaN(new Date(value).getTime())) return 'Schedule pending';
+  return new Date(value).toLocaleDateString('en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+};
 
 export default function CollectorPickupDetailScreen() {
   const { id } = useLocalSearchParams();
@@ -127,16 +135,35 @@ export default function CollectorPickupDetailScreen() {
 
   if (loading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={theme.colors.emerald[500]} />
-      </View>
+      <ScreenContainer
+        backgroundColor={theme.colors.canvas.secondary}
+        contentContainerStyle={{ paddingHorizontal: 0 }}
+      >
+        <ScreenHeader
+          title="Pickup Details"
+          showBack={true}
+          showBell={true}
+          backgroundColor={theme.colors.canvas.secondary}
+        />
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={theme.colors.emerald[500]} />
+        </View>
+      </ScreenContainer>
     );
   }
 
   if (!pickup) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <ScreenHeader title="Pickup not found" showBell={false} />
+      <ScreenContainer
+        backgroundColor={theme.colors.canvas.secondary}
+        contentContainerStyle={{ paddingHorizontal: 0 }}
+      >
+        <ScreenHeader
+          title="Pickup not found"
+          showBack={true}
+          showBell={false}
+          backgroundColor={theme.colors.canvas.secondary}
+        />
         <View style={styles.emptyState}>
           <MaterialCommunityIcons name="truck-alert-outline" size={56} color={theme.colors.text.tertiary} />
           <Text style={styles.emptyTitle}>Pickup not found</Text>
@@ -144,7 +171,7 @@ export default function CollectorPickupDetailScreen() {
             <Text style={styles.backButtonText}>Go Back</Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </ScreenContainer>
     );
   }
 
@@ -153,19 +180,30 @@ export default function CollectorPickupDetailScreen() {
   const progressRatio = Math.max(currentStep, 0) / (TIMELINE.length - 1);
 
   const imageUrl = post?.images?.[0]?.url?.trim()
-    ? post.images[0].url.replace('http://', 'https://')
-    : 'https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80';
+    ? normalizeImageUrl(post.images[0].url).url
+    : getFallbackImageUrl();
+  const quantityUnit = getPostQuantities(post).unit;
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScreenHeader title={post?.title || `Pickup #${pickup.id}`} showBell={true} />
+    <ScreenContainer
+      backgroundColor={theme.colors.canvas.secondary}
+      contentContainerStyle={{ paddingHorizontal: 0 }}
+    >
+      <ScreenHeader
+        title={post?.title || `Pickup #${pickup.id}`}
+        showBack={true}
+        showBell={true}
+        backgroundColor={theme.colors.canvas.secondary}
+      />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-
+      <ListContainer showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
+        <View style={[styles.statusBanner, { backgroundColor: statusStyle.bg }]}>
+          <View style={[styles.statusDot, { backgroundColor: statusStyle.text }]} />
+          <Text style={[styles.statusText, { color: statusStyle.text }]}>{statusStyle.label}</Text>
+        </View>
         {/* ── Timeline ── */}
         {pickup.status !== PickupStatus.CANCELED && pickup.status !== PickupStatus.COMPLETED && (
-          <View style={styles.timelineSection}>
-            <Text style={styles.timelineLabel}>PROGRESS</Text>
+          <SectionContainer title="Progress" paddingHorizontal={0} style={styles.infoCard}>
             <View style={styles.timelineTrack}>
               <View style={styles.track} />
               <View
@@ -175,7 +213,7 @@ export default function CollectorPickupDetailScreen() {
                   left: 4,
                   right: 4,
                   height: 1,
-                  backgroundColor: '#2ECC71',
+                  backgroundColor: theme.colors.primary,
                   borderRadius: 2,
                   width: `${progressRatio * 92}%`,
                 }}
@@ -200,7 +238,7 @@ export default function CollectorPickupDetailScreen() {
                 );
               })}
             </View>
-          </View>
+          </SectionContainer>
         )}
 
         {pickup.status === PickupStatus.CANCELED && (
@@ -218,8 +256,7 @@ export default function CollectorPickupDetailScreen() {
         )}
 
         {/* ── Post / Waste Info ── */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>WASTE DETAILS</Text>
+        <SectionContainer title="Waste details" paddingHorizontal={0} style={styles.infoCard}>
           {post ? (
             <View style={styles.postRow}>
               <Image source={{ uri: imageUrl }} style={styles.postImage} resizeMode="cover" />
@@ -228,7 +265,7 @@ export default function CollectorPickupDetailScreen() {
                   {post.title || 'Untitled Post'}
                 </Text>
                 <Text style={styles.postCategory}>
-                  {post.category}  •  {post.quantity || 'N/A'} kg
+                  {post.category}
                 </Text>
                 {post.address && (
                   <View style={styles.addressRow}>
@@ -247,31 +284,23 @@ export default function CollectorPickupDetailScreen() {
           {post?.description && (
             <Text style={styles.postDescription}>{post.description}</Text>
           )}
-        </View>
+        </SectionContainer>
 
-        {/* ── Agreed Quantity ── */}
-        {pickup.request && (
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>AGREED QUANTITY</Text>
+        {/* ── Collected Quantity ── */}
+        {pickup.collected_weight !== null && pickup.collected_weight !== undefined && (
+          <SectionContainer title="Collected quantity" paddingHorizontal={0} style={styles.infoCard}>
             <View style={styles.quantityRow}>
               <MaterialCommunityIcons name="weight-kilogram" size={24} color={theme.colors.emerald[600]} />
               <View style={styles.quantityInfo}>
-                <Text style={styles.quantityLabel}>Agreed Quantity</Text>
-                <Text style={styles.quantityValue}>{pickup.request.requested_quantity} kg</Text>
+                <Text style={styles.quantityLabel}>Collected</Text>
+                <Text style={styles.quantityValue}>{pickup.collected_weight} {quantityUnit}</Text>
               </View>
-              {pickup.collected_weight !== null && pickup.collected_weight !== undefined && (
-                <View style={styles.quantityInfo}>
-                  <Text style={styles.quantityLabel}>Reported</Text>
-                  <Text style={styles.quantityValue}>{pickup.collected_weight} kg</Text>
-                </View>
-              )}
             </View>
-          </View>
+          </SectionContainer>
         )}
 
         {/* ── Schedule ── */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>SCHEDULE</Text>
+        <SectionContainer title="Schedule" paddingHorizontal={0} style={styles.infoCard}>
           <View style={styles.scheduleRow}>
             <View style={styles.scheduleIcon}>
               <Feather name="calendar" size={16} color="#1E5631" />
@@ -279,9 +308,7 @@ export default function CollectorPickupDetailScreen() {
             <View>
               <Text style={styles.scheduleLabel}>Date</Text>
               <Text style={styles.scheduleValue}>
-                {pickup.scheduled_date
-                  ? new Date(pickup.scheduled_date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-                  : 'ASAP'}
+                {formatScheduleDate(getPickupScheduledAt(pickup))}
               </Text>
             </View>
           </View>
@@ -298,11 +325,10 @@ export default function CollectorPickupDetailScreen() {
               </View>
             </View>
           )}
-        </View>
+        </SectionContainer>
 
         {/* ── Citizen Contact & Access ── */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>CITIZEN CONTACT</Text>
+        <SectionContainer title="Contact" paddingHorizontal={0} style={styles.infoCard}>
           <View style={styles.contactRow}>
             <View style={styles.contactIcon}>
               <Feather name="phone" size={16} color="#1E5631" />
@@ -326,9 +352,8 @@ export default function CollectorPickupDetailScreen() {
               </Text>
             </View>
           </View>
-        </View>
-
-      </ScrollView>
+        </SectionContainer>
+      </ListContainer>
 
       {/* ── Actions (collector-specific) ── */}
       <View style={styles.actionSection}>
@@ -371,8 +396,8 @@ export default function CollectorPickupDetailScreen() {
 
         {pickup.status === PickupStatus.COMPLETED && (
           <View style={styles.actionButtonReceipt}>
-            <Feather name="file-text" size={22} color="#1E5631" />
-            <Text style={styles.receiptText}>View Receipt</Text>
+            <Feather name="check-circle" size={22} color={theme.colors.emerald[800]} />
+            <Text style={styles.receiptText}>Collection complete</Text>
           </View>
         )}
 
@@ -421,32 +446,54 @@ export default function CollectorPickupDetailScreen() {
         variant="destructive"
         icon="alert-circle-outline"
       />
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.colors.canvas.secondary,
-  },
   loadingContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.colors.canvas.secondary,
   },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 200,
-  },
   sectionCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: theme.radius.xl,
-    padding: 16,
-    marginBottom: 16,
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
     borderWidth: 1,
     borderColor: theme.colors.border.default,
+  },
+  infoCard: {
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    marginBottom: theme.spacing.md,
+  },
+  listContent: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingBottom: theme.layout.tabBarBottom + theme.spacing.md,
+  },
+  statusBanner: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radius.sm,
+    marginBottom: theme.spacing.md,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: theme.radius.full,
+  },
+  statusText: {
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.medium,
   },
   sectionTitle: {
     fontSize: 12,
@@ -456,19 +503,17 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   timelineSection: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: theme.radius.xl,
-    padding: 16,
-    marginBottom: 16,
+    backgroundColor: theme.colors.canvas.primary,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
     borderWidth: 1,
     borderColor: theme.colors.border.default,
   },
   timelineLabel: {
-    fontSize: 12,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: '#1E5631',
-    letterSpacing: 1,
-    marginBottom: 12,
+    fontSize: theme.typography.fontSize.lg.size,
+    fontFamily: theme.typography.fontFamily.medium,
+    color: theme.colors.text.primary,
+    marginBottom: theme.spacing.md,
   },
   timelineTrack: {
     position: 'relative',
@@ -496,100 +541,99 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: theme.colors.emerald[500],
+    backgroundColor: theme.colors.primary,
   },
   stepCircleActive: {
-    backgroundColor: theme.colors.emerald[500],
+    backgroundColor: theme.colors.primary,
   },
   stepCircleInactive: {
-    backgroundColor: '#EAEAEA',
+    backgroundColor: theme.colors.border.default,
   },
   stepLabel: {
-    fontSize: 10,
-    fontFamily: theme.typography.fontFamily.bold,
+    fontSize: theme.typography.fontSize.xs.size,
+    fontFamily: theme.typography.fontFamily.medium,
     textAlign: 'center',
-    marginTop: 4,
+    marginTop: theme.spacing.xs,
   },
   stepLabelActive: {
-    color: '#1E5631',
+    color: theme.colors.emerald[800],
   },
   stepLabelInactive: {
-    color: '#B0B0B0',
+    color: theme.colors.text.tertiary,
   },
   canceledSection: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: theme.colors.errorContainer,
     borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: theme.radius.xl,
-    padding: 12,
+    borderColor: theme.colors.errorContainer,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
-    gap: 8,
+    marginBottom: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   canceledText: {
-    color: '#C0392B',
-    fontFamily: theme.typography.fontFamily.bold,
-    fontSize: 15,
+    color: theme.colors.onErrorContainer,
+    fontFamily: theme.typography.fontFamily.medium,
+    fontSize: theme.typography.fontSize.base.size,
     flex: 1,
   },
   completedSection: {
-    backgroundColor: '#E8F8EE',
+    backgroundColor: theme.colors.emerald[50],
     borderWidth: 1,
-    borderColor: '#BBF7D0',
-    borderRadius: theme.radius.xl,
-    padding: 12,
+    borderColor: theme.colors.emerald[100],
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
-    gap: 8,
+    marginBottom: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
   completedText: {
-    color: '#1E5631',
-    fontFamily: theme.typography.fontFamily.bold,
-    fontSize: 15,
+    color: theme.colors.emerald[800],
+    fontFamily: theme.typography.fontFamily.medium,
+    fontSize: theme.typography.fontSize.base.size,
     flex: 1,
   },
   postRow: {
     flexDirection: 'row',
-    marginBottom: 12,
+    marginBottom: theme.spacing.md,
   },
   postImage: {
-    width: 80,
-    height: 80,
+    width: 72,
+    height: 72,
     borderRadius: theme.radius.md,
     backgroundColor: theme.colors.canvas.tertiary,
-    marginRight: 16,
+    marginRight: theme.spacing.md,
   },
   postInfo: {
     flex: 1,
   },
   postTitle: {
-    fontSize: 16,
-    fontFamily: theme.typography.fontFamily.bold,
+    fontSize: theme.typography.fontSize.lg.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
     color: theme.colors.text.primary,
-    marginBottom: 4,
+    marginBottom: theme.spacing.xs,
   },
   postCategory: {
-    fontSize: 13,
+    fontSize: theme.typography.fontSize.sm.size,
     color: theme.colors.text.secondary,
-    marginBottom: 4,
+    marginBottom: theme.spacing.xs,
   },
   addressRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: theme.spacing.xs,
   },
   addressText: {
-    fontSize: 13,
+    fontSize: theme.typography.fontSize.sm.size,
     color: theme.colors.text.secondary,
-    marginLeft: 8,
+    marginLeft: theme.spacing.sm,
     flex: 1,
   },
   postNotFound: {
-    fontSize: 14,
+    fontSize: theme.typography.fontSize.base.size,
     color: theme.colors.text.secondary,
-    fontStyle: 'italic',
   },
   postDescription: {
     fontSize: 14,
@@ -600,43 +644,43 @@ const styles = StyleSheet.create({
   quantityRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: theme.spacing.md,
   },
   quantityInfo: {
     flex: 1,
   },
   quantityLabel: {
-    fontSize: 12,
+    fontSize: theme.typography.fontSize.sm.size,
     fontFamily: theme.typography.fontFamily.medium,
     color: theme.colors.text.tertiary,
   },
   quantityValue: {
-    fontSize: 18,
-    fontFamily: theme.typography.fontFamily.bold,
+    fontSize: theme.typography.fontSize.lg.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
     color: theme.colors.text.primary,
   },
   scheduleRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginBottom: 10,
+    marginBottom: theme.spacing.md,
   },
   scheduleIcon: {
     width: 36,
     height: 36,
-    borderRadius: 18,
-    backgroundColor: '#E8F8EE',
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.emerald[50],
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: theme.spacing.md,
   },
   scheduleLabel: {
-    fontSize: 11,
+    fontSize: theme.typography.fontSize.sm.size,
     fontFamily: theme.typography.fontFamily.medium,
     color: theme.colors.text.secondary,
-    marginTop: 4,
+    marginTop: theme.spacing.xs,
   },
   scheduleValue: {
-    fontSize: 15,
+    fontSize: theme.typography.fontSize.base.size,
     fontFamily: theme.typography.fontFamily.semiBold,
     color: theme.colors.text.primary,
   },
@@ -648,20 +692,19 @@ const styles = StyleSheet.create({
   contactIcon: {
     width: 36,
     height: 36,
-    borderRadius: 18,
-    backgroundColor: '#E8F8EE',
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.emerald[50],
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
-    marginTop: 0.5,
+    marginRight: theme.spacing.md,
   },
   contactLabel: {
-    fontSize: 11,
+    fontSize: theme.typography.fontSize.sm.size,
     fontFamily: theme.typography.fontFamily.medium,
     color: theme.colors.text.secondary,
   },
   contactValue: {
-    fontSize: 15,
+    fontSize: theme.typography.fontSize.base.size,
     fontFamily: theme.typography.fontFamily.medium,
     color: theme.colors.text.primary,
   },
@@ -678,15 +721,17 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   backButton: {
-    marginTop: 24,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    backgroundColor: theme.colors.emerald[500],
-    borderRadius: theme.radius.full,
+    marginTop: theme.spacing.lg,
+    paddingHorizontal: theme.spacing.lg,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
   },
   backButtonText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: theme.typography.fontSize.base.size,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   actionSection: {
@@ -695,96 +740,96 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: theme.colors.canvas.primary,
-    padding: 16,
-    paddingBottom: 24,
+    padding: theme.spacing.md,
+    paddingBottom: theme.spacing.md,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border.default,
   },
   actionButton: {
-    height: 56,
-    backgroundColor: theme.colors.emerald[500],
+    height: 48,
+    backgroundColor: theme.colors.primary,
     borderRadius: theme.radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: theme.spacing.sm,
   },
   actionButtonCompleted: {
-    height: 56,
-    backgroundColor: '#F59E0B',
+    height: 48,
+    backgroundColor: theme.colors.primary,
     borderRadius: theme.radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: theme.spacing.sm,
   },
   actionButtonReceipt: {
-    height: 56,
-    backgroundColor: '#E8F8EE',
+    height: 48,
+    backgroundColor: theme.colors.emerald[50],
     borderRadius: theme.radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: theme.spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border.default,
-    marginBottom: 8,
+    marginBottom: theme.spacing.sm,
   },
   actionButtonDisabled: {
     backgroundColor: theme.colors.text.tertiary,
-    height: 56,
+    height: 48,
     borderRadius: theme.radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   waitingContainer: {
-    height: 56,
-    backgroundColor: '#FFF4E6',
+    height: 48,
+    backgroundColor: theme.colors.status.pending.bg,
     borderRadius: theme.radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: theme.spacing.sm,
   },
   waitingText: {
-    fontSize: 16,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: '#E67E22',
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.medium,
+    color: theme.colors.status.pending.text,
   },
   actionButtonText: {
     color: '#FFFFFF',
-    fontSize: 17,
-    fontFamily: theme.typography.fontFamily.bold,
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
   },
   receiptText: {
-    color: '#1E5631',
-    fontSize: 17,
-    fontFamily: theme.typography.fontFamily.bold,
+    color: theme.colors.emerald[800],
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
   },
   actionButtonInactive: {
     opacity: 0.7,
   },
   disabledActionText: {
     color: theme.colors.text.tertiary,
-    fontSize: 16,
+    fontSize: theme.typography.fontSize.base.size,
     fontFamily: theme.typography.fontFamily.medium,
     textAlign: 'center',
   },
   cancelButton: {
-    height: 48,
-    backgroundColor: '#FEF2F2',
+    height: 44,
+    backgroundColor: theme.colors.errorContainer,
     borderRadius: theme.radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: theme.spacing.sm,
     borderWidth: 1,
-    borderColor: '#FECACA',
-    marginTop: 8,
+    borderColor: theme.colors.errorContainer,
+    marginTop: theme.spacing.sm,
   },
   cancelButtonText: {
-    color: '#EF4444',
-    fontSize: 15,
+    color: theme.colors.onErrorContainer,
+    fontSize: theme.typography.fontSize.base.size,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
 });

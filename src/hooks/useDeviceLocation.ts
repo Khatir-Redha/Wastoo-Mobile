@@ -269,7 +269,7 @@ export function getLocationIssueMessage(
     case "timeout":
       return "Android did not return a fresh location in time. Move outdoors and retry.";
     case "native-module-unavailable":
-      return "This Android app build does not include Wastoo's native location module. Install a newly rebuilt development APK.";
+      return "Wastoo cannot access device location right now. You can still browse the map and try again.";
     case "service-failure":
       return "Android could not read your location. Check Location settings and retry.";
     case "unavailable":

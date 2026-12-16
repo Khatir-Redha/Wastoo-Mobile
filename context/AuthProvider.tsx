@@ -97,6 +97,7 @@ export type AuthContextType = {
     name?: string;
     phone: string;
   }) => Promise<User>;
+  updateProfile: (data: { name?: string; phone?: string }) => Promise<User>;
   sessionExpired: boolean;
   dismissSessionExpired: () => void;
 };
@@ -568,6 +569,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     return fetchProfile(accessToken);
   };
 
+  const updateProfile = async (data: {
+    name?: string;
+    phone?: string;
+  }): Promise<User> => {
+    const response = await api.patch("/user", data);
+    const updatedUser = parseAuthenticatedUser(response.data, response.status);
+    setUser(updatedUser);
+    return updatedUser;
+  };
+
   const completeGoogleOAuthCode = async (
     code: string,
     state: string,
@@ -745,6 +756,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         completeOAuthTokens,
         completeGoogleOAuthCode,
         completeOnboarding,
+        updateProfile,
         sessionExpired,
         dismissSessionExpired,
       }}

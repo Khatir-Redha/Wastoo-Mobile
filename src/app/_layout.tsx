@@ -6,6 +6,7 @@ import {
   View,
 } from "react-native";
 import { Slot, useRouter, useSegments } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "../../context/AuthProvider";
@@ -40,7 +41,9 @@ function NavigationGuard() {
       : authState === "AUTHENTICATED_INCOMPLETE"
         ? inOnboarding
         : authState === "AUTHENTICATED_COMPLETE" && expectedRoleRoute
-          ? segments[0] === expectedRoleRoute || inSharedAuthenticatedRoute
+          ? segments[0] === expectedRoleRoute ||
+            (segments[0] === "(tabs)" && user?.role === expectedRoleRoute) ||
+            inSharedAuthenticatedRoute
           : false;
 
   useEffect(() => {
@@ -125,6 +128,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <GestureHandlerRootView style={{ flex: 1 }}>
+        <StatusBar style="dark" translucent />
         <AuthProvider>
           <ToastProvider>
             <NavigationGuard />

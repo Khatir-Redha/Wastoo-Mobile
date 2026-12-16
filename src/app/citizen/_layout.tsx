@@ -26,14 +26,6 @@ export default function CitizenRootLayout() {
         }}
       />
 
-      {/* Requests screen with tabbed interface (no tabs) */}
-      <Stack.Screen
-        name="requests"
-        options={{
-          animation: 'slide_from_right',
-        }}
-      />
-
       {/* Badges / gamification */}
       <Stack.Screen
         name="gamification"

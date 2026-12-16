@@ -534,15 +534,6 @@ export default function AuthScreen() {
               hapticFeedback={false}
             />
 
-            <Button
-              title="Continue with Apple"
-              variant="secondary"
-              size="lg"
-              onPress={() => {}}
-              icon={<FontAwesome5 name="apple" size={20} color={theme.colors.text.primary} />}
-              iconPosition="left"
-              hapticFeedback={false}
-            />
           </View>
 
         </View>

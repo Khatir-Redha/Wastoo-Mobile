@@ -1,6 +1,8 @@
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import React, { useState } from "react";
+import { normalizeImageUrl } from "../../utils/image-utils";
+import { getPostQuantities } from "../../utils/post-quantities";
 import {
   Alert,
   Dimensions,
@@ -25,15 +27,22 @@ type PostCardProps = {
   onDelete?: () => void;
 };
 
+const MATERIAL_CATEGORIES = {
+  PLASTIC: { name: "Plastic", icon: "recycle" as const },
+  ORGANIC: { name: "Organic", icon: "leaf" as const },
+  GLASS: { name: "Glass", icon: "bottle-wine" as const },
+  METAL: { name: "Metal", icon: "cube" as const },
+  PAPER: { name: "Paper", icon: "newspaper-variant" as const },
+  TEXTILE: { name: "Textile", icon: "tshirt-crew" as const },
+  HAZARDOUS: { name: "Hazardous", icon: "alert-octagon" as const },
+  MIXED: { name: "Mixed", icon: "package-variant-closed" as const },
+} as const;
+
 const imageUrls = (post: Post) =>
   (post.images ?? [])
-    .map((image) => image.url)
-    .filter((url): url is string => Boolean(url?.trim()))
-    .map((url) =>
-      url.startsWith("http://") && url.includes("cloudinary.com")
-        ? url.replace("http://", "https://")
-        : url,
-    );
+    .map((image) => normalizeImageUrl(image.url))
+    .map((result) => result.url)
+    .filter((url): url is string => Boolean(url?.trim()));
 
 const relativeTime = (date?: string) => {
   if (!date) return "Recently posted";
@@ -64,13 +73,18 @@ const statusLabel = (status?: string) => {
   }
 };
 
+const formatCategory = (category?: string) => {
+  if (!category) return "General";
+  return category.charAt(0) + category.slice(1).toLowerCase();
+};
+
 function ImageFallback() {
   return (
     <View style={styles.imageFallback}>
       <MaterialCommunityIcons
         name="recycle"
         size={42}
-        color={theme.colors.emerald[500]}
+        color={theme.colors.mint[500]}
       />
       <Text style={styles.imageFallbackText}>No photo available</Text>
     </View>
@@ -92,14 +106,26 @@ export default function PostCard({
   );
   const [activeImage, setActiveImage] = useState(0);
   const [failedImages, setFailedImages] = useState<string[]>([]);
+  
   const title = post.title?.trim() || "Recyclable material";
-  const category = post.category
-    ? post.category.charAt(0) + post.category.slice(1).toLowerCase()
-    : "General";
-  const location = post.address || post.location;
-  const quantity = post.quantity ?? post.weight;
+  const categoryRaw = post.category || "ORGANIC";
+  const categoryFormatted = formatCategory(categoryRaw);
+  const categoryInfo = (MATERIAL_CATEGORIES as Record<string, { name: string; icon: string }>)[categoryRaw] || 
+    { name: categoryFormatted, icon: "recycle" };
+  
+  const quantities = getPostQuantities(post);
+  const totalQuantity = quantities.total ?? post.quantity ?? 0;
+  const availableQuantity = quantities.available ?? Math.max(0, totalQuantity - (post.reserved_quantity ?? 0) - (post.collected_quantity ?? 0));
+  const unit = quantities.unit;
+  
+  const isSale = post.price && post.price > 0;
   const canManage = isOwner && post.status?.toUpperCase() === "OPEN";
   const isAvailable = post.status?.toUpperCase() === "OPEN";
+  
+  const location = post.address || post.location;
+  const hasCoordinates = post.latitude !== null && post.longitude !== null;
+  const createdAt = post.createdAt ? new Date(post.createdAt) : new Date();
+  
   const displayName =
     post.author?.name ||
     post.User?.name ||
@@ -146,13 +172,25 @@ export default function PostCard({
   };
 
   return (
-    <View style={styles.card}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onViewDetails}
+      style={({ pressed }) => [
+        styles.card,
+        pressed && styles.cardPressed,
+      ]}
+    >
+      {/* Header with Author */}
       <View style={styles.header}>
         {avatar ? (
           <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" />
         ) : (
           <View style={styles.avatarFallback}>
-            <Feather name="user" size={18} color={theme.colors.emerald[700]} />
+            <MaterialCommunityIcons
+              name="account"
+              size={20}
+              color={theme.colors.text.primary}
+            />
           </View>
         )}
         <View style={styles.authorInfo}>
@@ -160,13 +198,15 @@ export default function PostCard({
             {displayName}
             {isOwner ? " · You" : ""}
           </Text>
-          <View style={styles.authorMeta}>
+          {location ? (
             <Text numberOfLines={1} style={styles.locationText}>
-              {location || "Location not provided"}
+              {location} • {relativeTime(createdAt.toISOString())}
             </Text>
-            <Text style={styles.metaSeparator}>·</Text>
-            <Text style={styles.timeText}>{relativeTime(post.createdAt)}</Text>
-          </View>
+          ) : hasCoordinates ? (
+            <Text numberOfLines={1} style={styles.locationText}>
+              Location set • {relativeTime(createdAt.toISOString())}
+            </Text>
+          ) : null}
         </View>
         {canManage ? (
           <Pressable
@@ -185,6 +225,7 @@ export default function PostCard({
         ) : null}
       </View>
 
+      {/* Image Section */}
       <View
         style={styles.media}
         onLayout={(event) => setMediaWidth(event.nativeEvent.layout.width)}
@@ -244,7 +285,9 @@ export default function PostCard({
         )}
       </View>
 
+      {/* Content Section */}
       <View style={styles.content}>
+        {/* Title and Category Badge */}
         <View style={styles.titleRow}>
           <Pressable
             accessibilityRole="button"
@@ -255,27 +298,58 @@ export default function PostCard({
               {title}
             </Text>
           </Pressable>
-          <View style={styles.categoryBadge}>
-            <Text style={styles.categoryText}>{category}</Text>
-          </View>
         </View>
+
+        {/* Description */}
         {post.description ? (
-          <Text numberOfLines={3} style={styles.description}>
+          <Text numberOfLines={2} style={styles.description}>
             {post.description}
           </Text>
         ) : null}
 
+        {/* Category Badge */}
+        <View style={styles.badgeRow}>
+          <View style={styles.categoryBadge}>
+            <MaterialCommunityIcons
+              name={categoryInfo.icon as any}
+              size={14}
+              color={theme.colors.text.inverse}
+            />
+            <Text style={styles.categoryText}>{categoryFormatted}</Text>
+          </View>
+          
+          {/* Listing Type Badge */}
+          <View style={[
+            styles.listingTypeBadge,
+            isSale ? styles.saleBadge : styles.giveawayBadge
+          ]}>
+            <Text style={[
+              styles.listingTypeText,
+              isSale ? styles.saleText : styles.giveawayText
+            ]}>
+              {isSale ? "Sale" : "Giveaway"}
+            </Text>
+            {isSale && post.price && (
+              <Text style={styles.priceText}>
+                {post.price.toLocaleString()} $/{unit === 'L' ? 'L' : 'kg'}
+              </Text>
+            )}
+          </View>
+        </View>
+
+        {/* Info Row: Quantity and Status */}
         <View style={styles.infoRow}>
-          {quantity != null ? (
-            <View style={styles.infoItem}>
-              <Feather
-                name="package"
-                size={15}
-                color={theme.colors.emerald[600]}
-              />
-              <Text style={styles.infoText}>{quantity} kg</Text>
-            </View>
-          ) : null}
+          <View style={styles.infoItem}>
+            <Feather
+              name="package"
+              size={15}
+              color={theme.colors.emerald[600]}
+            />
+            <Text style={styles.infoText}>
+              {availableQuantity > 0 ? `${availableQuantity.toFixed(1)} available` : `${totalQuantity.toFixed(1)} ${unit}`}
+            </Text>
+          </View>
+          
           <View
             style={[
               styles.statusBadge,
@@ -299,6 +373,7 @@ export default function PostCard({
           </View>
         </View>
 
+        {/* Action Buttons */}
         <View style={styles.footer}>
           <Pressable
             accessibilityRole="button"
@@ -308,7 +383,7 @@ export default function PostCard({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.secondaryButtonText}>View details</Text>
+            <Text style={styles.secondaryButtonText}>Details</Text>
           </Pressable>
           {onRequestPickup ? (
             <Pressable
@@ -322,19 +397,23 @@ export default function PostCard({
                 pressed && isAvailable && styles.buttonPressed,
               ]}
             >
-              <Feather
-                name="truck"
-                size={16}
-                color={theme.colors.text.inverse}
-              />
-              <Text style={styles.primaryButtonText}>
-                {isAvailable ? "Request pickup" : "Unavailable"}
-              </Text>
+              {isAvailable ? (
+                <>
+                  <Feather
+                    name="truck"
+                    size={16}
+                    color={theme.colors.text.inverse}
+                  />
+                  <Text style={styles.primaryButtonText}>Request</Text>
+                </>
+              ) : (
+                <Text style={styles.primaryButtonText}>Unavailable</Text>
+              )}
             </Pressable>
           ) : null}
         </View>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -348,25 +427,29 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     ...theme.shadows.sm,
   },
+  cardPressed: {
+    opacity: 0.95,
+  },
   header: {
-    minHeight: 68,
+    minHeight: 56,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 8,
   },
   avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: theme.colors.mint[50],
   },
   avatarFallback: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 21,
+    borderRadius: 20,
     backgroundColor: theme.colors.mint[50],
   },
   authorInfo: {
@@ -378,26 +461,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
-  authorMeta: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 3,
-  },
   locationText: {
     flexShrink: 1,
     color: theme.colors.text.tertiary,
     fontSize: 11,
     fontFamily: theme.typography.fontFamily.regular,
-  },
-  metaSeparator: {
-    marginHorizontal: 5,
-    color: theme.colors.text.tertiary,
-    fontSize: 12,
-  },
-  timeText: {
-    color: theme.colors.text.tertiary,
-    fontSize: 11,
-    fontFamily: theme.typography.fontFamily.regular,
+    marginTop: 2,
   },
   optionsButton: {
     width: 40,
@@ -407,7 +476,7 @@ const styles = StyleSheet.create({
   },
   media: {
     width: "100%",
-    aspectRatio: 1.45,
+    aspectRatio: 1.3,
     overflow: "hidden",
     backgroundColor: "#EEF5F1",
   },
@@ -417,7 +486,7 @@ const styles = StyleSheet.create({
   },
   imageFallback: {
     flex: 1,
-    minHeight: 190,
+    minHeight: 180,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#EEF5F1",
@@ -449,48 +518,86 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 14,
+    paddingTop: 12,
+    paddingBottom: 12,
   },
   titleRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 10,
+    gap: 8,
   },
   titleButton: {
     flex: 1,
   },
   title: {
     color: theme.colors.forest[500],
-    fontSize: 18,
-    lineHeight: 24,
+    fontSize: 16,
+    lineHeight: 22,
     fontFamily: theme.typography.fontFamily.bold,
   },
+  badgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 6,
+  },
   categoryBadge: {
-    marginTop: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: theme.colors.mint[50],
+    backgroundColor: theme.colors.emerald[500],
   },
   categoryText: {
-    color: theme.colors.emerald[700],
+    color: theme.colors.text.inverse,
     fontSize: 11,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
+  listingTypeBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  giveawayBadge: {
+    backgroundColor: "#E8F8EE",
+  },
+  saleBadge: {
+    backgroundColor: theme.colors.mint[50],
+  },
+  listingTypeText: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  saleText: {
+    color: theme.colors.emerald[700],
+  },
+  giveawayText: {
+    color: theme.colors.forest[500],
+  },
+  priceText: {
+    fontSize: 10,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.text.secondary,
+  },
   description: {
-    marginTop: 7,
+    marginTop: 4,
     color: theme.colors.text.secondary,
     fontSize: 13,
-    lineHeight: 19,
+    lineHeight: 18,
     fontFamily: theme.typography.fontFamily.regular,
   },
   infoRow: {
-    minHeight: 38,
+    minHeight: 36,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    marginTop: 9,
+    justifyContent: "space-between",
+    marginTop: 8,
   },
   infoItem: {
     flexDirection: "row",
@@ -505,9 +612,9 @@ const styles = StyleSheet.create({
   statusBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: 999,
   },
   availableBadge: {
@@ -517,9 +624,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#F2F4F3",
   },
   statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   availableDot: {
     backgroundColor: theme.colors.emerald[500],
@@ -539,21 +646,21 @@ const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: "row",
-    gap: 9,
-    marginTop: 10,
+    gap: 8,
+    marginTop: 8,
   },
   primaryButton: {
-    minHeight: 44,
+    minHeight: 36,
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 6,
     borderRadius: 12,
     backgroundColor: theme.colors.emerald[500],
   },
   secondaryButton: {
-    minHeight: 44,
+    minHeight: 36,
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -562,12 +669,12 @@ const styles = StyleSheet.create({
   },
   primaryButtonText: {
     color: theme.colors.text.inverse,
-    fontSize: 13,
+    fontSize: 12,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   secondaryButtonText: {
     color: theme.colors.emerald[700],
-    fontSize: 13,
+    fontSize: 12,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   disabledButton: {

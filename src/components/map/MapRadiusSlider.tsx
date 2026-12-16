@@ -48,27 +48,25 @@ export default function MapRadiusSlider({
 
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Search radius, ${radius} kilometers`}
-        accessibilityState={{ expanded: visible }}
-        onPress={openSheet}
-        style={({ pressed }) => [
-          styles.radiusChip,
-          style,
-          pressed && styles.pressed,
-        ]}
-      >
-        <MaterialCommunityIcons
-          name="map-marker-radius-outline"
-          size={19}
-          color={theme.colors.emerald[600]}
-        />
-        <Text style={styles.radiusLabel}>Search radius</Text>
-        <Text style={styles.radiusValue}>{radius} km</Text>
-        {loadingPosts && <View style={styles.loadingDot} />}
-        <Feather name="chevron-down" size={16} color={theme.colors.text.tertiary} />
-      </Pressable>
+      <View pointerEvents="box-none" style={[styles.radiusPositioner, style]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Search radius, ${radius} kilometers`}
+          accessibilityState={{ expanded: visible }}
+          onPress={openSheet}
+          style={styles.radiusChip}
+        >
+          <MaterialCommunityIcons
+            name="map-marker-radius-outline"
+            size={19}
+            color={theme.colors.emerald[600]}
+          />
+          <Text style={styles.radiusLabel}>Search radius</Text>
+          <Text style={styles.radiusValue}>{radius} km</Text>
+          {loadingPosts && <View style={styles.loadingDot} />}
+          <Feather name="chevron-down" size={16} color={theme.colors.text.tertiary} />
+        </Pressable>
+      </View>
 
       <Modal
         visible={visible}
@@ -175,26 +173,25 @@ export default function MapRadiusSlider({
 }
 
 const styles = StyleSheet.create({
-  radiusChip: {
+  radiusPositioner: {
     position: "absolute",
     left: 16,
-    bottom: 86,
+    alignSelf: "flex-start",
+    zIndex: 30,
+    elevation: 2,
+  },
+  radiusChip: {
     minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    borderRadius: theme.radius.full,
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radius.lg,
     borderWidth: 1,
-    borderColor: "#DCE9E2",
+    borderColor: theme.colors.border.default,
     backgroundColor: "#FFFFFF",
-    shadowColor: "#172B2A",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 7,
-    zIndex: 30,
-    elevation: 3,
+    ...theme.shadows.sm,
   },
   radiusLabel: {
     color: theme.colors.forest[500],

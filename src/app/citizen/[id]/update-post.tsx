@@ -5,25 +5,30 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Platform,
   Image,
   ActivityIndicator,
   KeyboardAvoidingView,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
 import * as ImagePicker from 'expo-image-picker';
-import PostService from '../../../../services/post.service';
+import PostService, { UpdatePostDto } from '../../../../services/post.service';
+import PickupLocationMap, { PickupLocation } from '../../../components/map/PickupLocationMap';
+import { theme } from '../../../theme/tokens';
 
 const CATEGORIES = [
-  { id: 'PLASTIC', name: 'Plastic', icon: 'bottle-tonic-outline' },
-  { id: 'ORGANIC', name: 'Organic', icon: 'leaf' },
-  { id: 'GLASS', name: 'Glass', icon: 'bottle-wine-outline' },
-  { id: 'METAL', name: 'Metal', icon: 'trash-can-outline' },
-  { id: 'PAPER', name: 'Paper', icon: 'file-document-outline' },
+  { id: 'PLASTIC', name: 'Plastique', icon: 'bottle-tonic-outline' },
+  { id: 'ORGANIC', name: 'Organique', icon: 'leaf' },
+  { id: 'GLASS', name: 'Verre', icon: 'bottle-wine-outline' },
+  { id: 'METAL', name: 'Métal', icon: 'trash-can-outline' },
+  { id: 'PAPER', name: 'Papier', icon: 'file-document-outline' },
+  { id: 'TEXTILE', name: 'Textile', icon: 'tshirt-crew-outline' },
+  { id: 'HAZARDOUS', name: 'Spécifique', icon: 'alert-outline' },
+  { id: 'MIXED', name: 'Mélange', icon: 'recycle' },
 ];
 
 interface UploadedImage {
@@ -51,11 +56,13 @@ export default function UpdatePostScreen() {
   // Image state
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [backendLocation, setBackendLocation] = useState<PickupLocation | null>(null);
+  const [selectedLocation, setSelectedLocation] = useState<PickupLocation | null>(null);
 
   // Fetch the existing post data on mount
   useEffect(() => {
     if (!postId || isNaN(postId)) {
-      Alert.alert('Error', 'Invalid Post ID');
+      Alert.alert('Erreur', 'Identifiant d’annonce invalide.');
       router.back();
       return;
     }
@@ -65,10 +72,21 @@ export default function UpdatePostScreen() {
         const post = await PostService.getPostById(postId);
         
         // Pre-fill the form
-        setTitle((post as any).title || '');
-        setDescription((post as any).description || '');
+        setTitle(post.title || '');
+        setDescription(post.description || '');
         setCategory(post.category || 'ORGANIC');
-        setWeight((post as any).quantity || 2.5);
+        setWeight(post.quantity || 2.5);
+
+        const savedLocation =
+          typeof post.latitude === 'number' && typeof post.longitude === 'number'
+            ? {
+                latitude: post.latitude,
+                longitude: post.longitude,
+                address: post.address || post.location || null,
+              }
+            : null;
+        setBackendLocation(savedLocation);
+        setSelectedLocation(savedLocation);
         
         // Robust image mapping to prevent removal/crash bugs
         if (post.images && Array.isArray(post.images) && post.images.length > 0) {
@@ -81,16 +99,16 @@ export default function UpdatePostScreen() {
           setImages(mappedImages);
         }
 
-        if ((post as any).price > 0) {
+        if ((post.price ?? 0) > 0) {
           setIsSelling(true);
-          setPrice((post as any).price.toString());
+          setPrice(String(post.price));
         } else {
           setIsSelling(false);
         }
 
       } catch (error) {
         console.error('Failed to fetch post:', error);
-        Alert.alert('Error', 'Could not load post data.');
+        Alert.alert('Erreur', 'Impossible de charger l’annonce.');
         router.back();
       } finally {
         setIsFetching(false);
@@ -98,7 +116,7 @@ export default function UpdatePostScreen() {
     };
 
     fetchPost();
-  }, [postId]);
+  }, [postId, router]);
 
   const uploadPickedImages = async (uris: string[]) => {
     setIsUploading(true);
@@ -109,7 +127,7 @@ export default function UpdatePostScreen() {
       setImages((prev) => [...prev, ...results]);
     } catch (error) {
       console.error('Image upload failed:', error);
-      Alert.alert('Upload Failed', 'Could not upload one or more images. Please try again.');
+      Alert.alert('Envoi impossible', 'Une ou plusieurs photos n’ont pas pu être envoyées.');
     } finally {
       setIsUploading(false);
     }
@@ -118,7 +136,7 @@ export default function UpdatePostScreen() {
   const pickFromGallery = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission Required', 'Please allow access to your photos.');
+      Alert.alert('Autorisation requise', 'Autorisez l’accès à vos photos.');
       return;
     }
 
@@ -136,7 +154,7 @@ export default function UpdatePostScreen() {
   const takePhoto = async () => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission Required', 'Please allow access to your camera.');
+      Alert.alert('Autorisation requise', 'Autorisez l’accès à votre appareil photo.');
       return;
     }
 
@@ -164,30 +182,44 @@ export default function UpdatePostScreen() {
   };
 
   const handleUpdate = async () => {
-    if (!title.trim()) {
-      Alert.alert('Missing Title', 'Please give your listing a title.');
+    if (title.trim().length < 3) {
+      Alert.alert('Titre trop court', 'Le titre doit contenir au moins trois caractères.');
       return;
     }
     if (images.length === 0) {
-      Alert.alert('Missing Photos', 'Please keep at least one photo.');
+      Alert.alert('Photo manquante', 'Ajoutez au moins une photo à votre annonce.');
+      return;
+    }
+    const parsedPrice = Number(price);
+    if (isSelling && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
+      Alert.alert('Prix invalide', 'Saisissez un prix supérieur à zéro.');
       return;
     }
 
     setIsPublishing(true);
     try {
-      const updateData = {
-        title,
+      const locationToSave = selectedLocation ?? backendLocation;
+      const updateData: UpdatePostDto = {
+        title: title.trim(),
         category,
-        description,
+        description: description.trim(),
         quantity: Number(weight),
         images: images.map((img) => img.url),
+        price: isSelling ? parsedPrice : 0,
+        ...(locationToSave
+          ? {
+              latitude: locationToSave.latitude,
+              longitude: locationToSave.longitude,
+              ...(locationToSave.address ? { address: locationToSave.address } : {}),
+            }
+          : {}),
       };
 
       await PostService.updatePost(postId, updateData);
       router.back();
     } catch (error) {
       console.error('Failed to update listing:', error);
-      Alert.alert('Update Failed', 'Something went wrong. Please try again.');
+      Alert.alert('Modification impossible', 'Une erreur est survenue. Réessayez.');
     } finally {
       setIsPublishing(false);
     }
@@ -196,12 +228,12 @@ export default function UpdatePostScreen() {
   // --- DELETE POST LOGIC ---
   const handleDeletePost = () => {
     Alert.alert(
-      'Delete Listing',
-      'Are you sure you want to delete this post? This action cannot be undone.',
+      'Supprimer l’annonce',
+      'Cette action ne peut pas être annulée.',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Garder', style: 'cancel' },
         { 
-          text: 'Delete', 
+          text: 'Supprimer', 
           style: 'destructive', 
           onPress: async () => {
             setIsPublishing(true);
@@ -212,7 +244,7 @@ export default function UpdatePostScreen() {
               router.back(); 
             } catch (error) {
               console.error('Failed to delete post:', error);
-              Alert.alert('Error', 'Could not delete the post. Please try again.');
+              Alert.alert('Erreur', 'Impossible de supprimer l’annonce. Réessayez.');
               setIsPublishing(false);
             }
           } 
@@ -223,26 +255,28 @@ export default function UpdatePostScreen() {
 
   if (isFetching) {
     return (
-      <View className="flex-1 bg-[#FAFAFA] items-center justify-center">
-        <ActivityIndicator size="large" color="#006d37" />
-        <Text className="mt-4 text-[#8A8F87]">Loading your listing...</Text>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <Text style={{ marginTop: theme.spacing.md, color: theme.colors.text.secondary }}>
+          Chargement de l’annonce
+        </Text>
       </View>
     );
   }
 
   return (
-    <SafeAreaView className="flex-1 bg-[#FAFAFA]" style={{ paddingTop: Platform.OS === 'android' ? 40 : 0 }}>
+    <SafeAreaView className="flex-1 bg-[#EBFEF4]">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         className="flex-1"
       >
         {/* Header with Delete Button */}
-        <View className="flex-row items-center justify-between px-4 py-3 border-b border-[#ECECEC] bg-white">
+        <View className="flex-row items-center justify-between px-4 py-3 border-b border-[#BDC9C1] bg-[#EBFEF4]">
           <View className="flex-row items-center">
             <TouchableOpacity onPress={() => router.back()} className="p-2 -ml-2">
-              <MaterialIcons name="arrow-back" size={24} color="#006d37" />
+              <MaterialIcons name="arrow-back" size={24} color="#087F5B" />
             </TouchableOpacity>
-            <Text className="text-[22px] font-bold text-[#006d37] ml-2 tracking-tight">Edit Listing</Text>
+            <Text className="text-[22px] font-semibold text-[#172B2A] ml-2">Modifier l’annonce</Text>
           </View>
           
           <TouchableOpacity onPress={handleDeletePost} className="p-2 -mr-2">
@@ -257,7 +291,7 @@ export default function UpdatePostScreen() {
         >
           {/* 1. Visuals */}
           <View className="mb-6">
-            <Text className="text-[18px] font-semibold text-[#1b1c1c] mb-3">Visuals</Text>
+            <Text className="text-[18px] font-semibold text-[#172B2A] mb-3">Photos</Text>
 
             {images.length > 0 && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
@@ -285,31 +319,31 @@ export default function UpdatePostScreen() {
                 activeOpacity={0.7}
                 onPress={takePhoto}
                 disabled={isUploading}
-                className="flex-1 bg-[#f0f9f4] border-2 border-dashed border-[#27ae60] rounded-[20px] p-5 items-center justify-center"
+                className="flex-1 bg-white border border-[#BDC9C1] rounded-[12px] p-4 items-center justify-center"
               >
                 <View className="bg-white p-3 rounded-full mb-2 shadow-sm">
-                  <MaterialIcons name="photo-camera" size={24} color="#27ae60" />
+                  <MaterialIcons name="photo-camera" size={22} color="#087F5B" />
                 </View>
-                <Text className="text-[13px] font-medium text-[#006d37]">Take Photo</Text>
+                <Text className="text-[13px] font-medium text-[#087F5B]">Prendre une photo</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 activeOpacity={0.7}
                 onPress={pickFromGallery}
                 disabled={isUploading}
-                className="flex-1 bg-[#f0f9f4] border-2 border-dashed border-[#27ae60] rounded-[20px] p-5 items-center justify-center"
+                className="flex-1 bg-white border border-[#BDC9C1] rounded-[12px] p-4 items-center justify-center"
               >
                 <View className="bg-white p-3 rounded-full mb-2 shadow-sm">
-                  <MaterialIcons name="photo-library" size={24} color="#27ae60" />
+                  <MaterialIcons name="photo-library" size={22} color="#087F5B" />
                 </View>
-                <Text className="text-[13px] font-medium text-[#006d37]">From Gallery</Text>
+                <Text className="text-[13px] font-medium text-[#087F5B]">Depuis la galerie</Text>
               </TouchableOpacity>
             </View>
 
             {isUploading && (
               <View className="flex-row items-center justify-center mt-3">
-                <ActivityIndicator size="small" color="#27ae60" />
-                <Text className="text-[12px] text-[#8A8F87] ml-2">Uploading...</Text>
+                <ActivityIndicator size="small" color="#087F5B" />
+                <Text className="text-[12px] text-[#64756D] ml-2">Envoi des photos</Text>
               </View>
             )}
           </View>
@@ -317,15 +351,15 @@ export default function UpdatePostScreen() {
           {/* 2. Title */}
           <View className="mb-6">
             <View className="flex-row justify-between items-end mb-3">
-              <Text className="text-[18px] font-semibold text-[#1b1c1c]">Title</Text>
+              <Text className="text-[18px] font-semibold text-[#172B2A]">Titre</Text>
               <View className="bg-[#e8f5e9] px-2 py-0.5 rounded">
-                <Text className="text-[11px] font-medium text-[#006d37]">Required</Text>
+                <Text className="text-[11px] font-medium text-[#087F5B]">Obligatoire</Text>
               </View>
             </View>
             <View className="bg-white rounded-[16px] p-3 border border-[#ECECEC]">
               <TextInput
-                className="text-[15px] text-[#1b1c1c]"
-                placeholder="e.g. Clean PET bottles, 5kg"
+                className="text-[15px] text-[#172B2A]"
+                placeholder="Ex. bouteilles en plastique"
                 placeholderTextColor="#8A8F87"
                 value={title}
                 onChangeText={setTitle}
@@ -335,11 +369,11 @@ export default function UpdatePostScreen() {
 
           {/* 3. Description */}
           <View className="mb-6">
-            <Text className="text-[18px] font-semibold text-[#1b1c1c] mb-3">Description</Text>
+            <Text className="text-[18px] font-semibold text-[#172B2A] mb-3">Description</Text>
             <View className="bg-white rounded-[16px] p-3 border border-[#ECECEC]">
               <TextInput
-                className="text-[15px] text-[#1b1c1c]"
-                placeholder="Add any extra details (optional)"
+                className="text-[15px] text-[#172B2A]"
+                placeholder="Précisions utiles (facultatif)"
                 placeholderTextColor="#8A8F87"
                 multiline
                 numberOfLines={3}
@@ -353,9 +387,9 @@ export default function UpdatePostScreen() {
           {/* 4. Material Type */}
           <View className="mb-6">
             <View className="flex-row justify-between items-end mb-3">
-              <Text className="text-[18px] font-semibold text-[#1b1c1c]">Material Type</Text>
+              <Text className="text-[18px] font-semibold text-[#172B2A]">Type de matière</Text>
               <View className="bg-[#e8f5e9] px-2 py-0.5 rounded">
-                <Text className="text-[11px] font-medium text-[#006d37]">Required</Text>
+                <Text className="text-[11px] font-medium text-[#087F5B]">Obligatoire</Text>
               </View>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} className="overflow-visible">
@@ -374,10 +408,10 @@ export default function UpdatePostScreen() {
                         <MaterialCommunityIcons
                           name={cat.icon as any}
                           size={28}
-                          color={isSelected ? '#006d37' : '#3d4a3f'}
+                          color={isSelected ? '#087F5B' : '#3E4943'}
                         />
                       </View>
-                      <Text className={`text-[12px] ${isSelected ? 'text-[#006d37] font-semibold' : 'text-[#3d4a3f]'}`}>
+                      <Text className={`text-[12px] ${isSelected ? 'text-[#087F5B] font-semibold' : 'text-[#3E4943]'}`}>
                         {cat.name}
                       </Text>
                     </TouchableOpacity>
@@ -388,12 +422,14 @@ export default function UpdatePostScreen() {
           </View>
 
           {/* 5. Estimated Weight */}
-          <View className="mb-6 bg-white p-4 rounded-[20px] border border-[#ECECEC]">
+          <View className="mb-6 bg-white p-4 rounded-[16px] border border-[#ECECEC]">
             <View className="items-center mb-2">
-              <Text className="text-[11px] text-[#8A8F87] uppercase font-bold tracking-wider mb-1">Estimated Weight</Text>
+              <Text className="text-[12px] text-[#64756D] font-medium mb-1">Quantité estimée</Text>
               <View className="flex-row items-baseline">
                 <Text className="text-[28px] font-bold text-[#006d37]">{weight.toFixed(1)}</Text>
-                <Text className="text-[16px] text-[#8A8F87] ml-1">kg</Text>
+                <Text className="text-[16px] text-[#64756D] ml-1">
+                  {category === 'ORGANIC' || category === 'HAZARDOUS' ? 'L' : 'kg'}
+                </Text>
               </View>
             </View>
             <Slider
@@ -408,14 +444,18 @@ export default function UpdatePostScreen() {
               thumbTintColor="#ffffff"
             />
             <View className="flex-row justify-between px-1">
-              <Text className="text-[11px] text-[#8A8F87]">0.5 kg</Text>
-              <Text className="text-[11px] text-[#8A8F87]">10+ kg</Text>
+              <Text className="text-[11px] text-[#64756D]">
+                0,5 {category === 'ORGANIC' || category === 'HAZARDOUS' ? 'L' : 'kg'}
+              </Text>
+              <Text className="text-[11px] text-[#64756D]">
+                10+ {category === 'ORGANIC' || category === 'HAZARDOUS' ? 'L' : 'kg'}
+              </Text>
             </View>
           </View>
 
           {/* 6. Listing Type */}
           <View className="mb-6">
-            <Text className="text-[18px] font-semibold text-[#1b1c1c] mb-3">Listing Type</Text>
+            <Text className="text-[18px] font-semibold text-[#172B2A] mb-3">Type d’annonce</Text>
             <View className="flex-row bg-[#ECECEC] p-1 rounded-full h-12 mb-3">
               <TouchableOpacity
                 onPress={() => setIsSelling(false)}
@@ -424,7 +464,7 @@ export default function UpdatePostScreen() {
               >
                 <MaterialIcons name="volunteer-activism" size={18} color={!isSelling ? '#006d37' : '#8A8F87'} />
                 <Text className={`ml-2 text-[14px] ${!isSelling ? 'text-[#006d37] font-semibold' : 'text-[#8A8F87] font-medium'}`}>
-                  Giveaway
+                  Don
                 </Text>
               </TouchableOpacity>
 
@@ -435,27 +475,24 @@ export default function UpdatePostScreen() {
               >
                 <MaterialIcons name="payments" size={18} color={isSelling ? '#006d37' : '#8A8F87'} />
                 <Text className={`ml-2 text-[14px] ${isSelling ? 'text-[#006d37] font-semibold' : 'text-[#8A8F87] font-medium'}`}>
-                  Sell for Cash
+                  Vente
                 </Text>
               </TouchableOpacity>
             </View>
 
             {isSelling && (
               <View className="bg-white rounded-[16px] p-4 border border-[#ECECEC]">
-                <Text className="text-[12px] text-[#3d4a3f] mb-2">Asking Price</Text>
+                <Text className="text-[12px] text-[#3E4943] mb-2">Prix demandé</Text>
                 <View className="flex-row items-center border border-[#ECECEC] rounded-[12px] bg-[#FAFAFA] h-12 px-3">
-                  <Text className="text-[18px] text-[#3d4a3f] font-semibold">$</Text>
+                  <Text className="text-[16px] text-[#3E4943] font-semibold">DA</Text>
                   <TextInput
-                    className="flex-1 text-[18px] font-semibold text-[#006d37] ml-2 h-full"
-                    placeholder="0.00"
+                    className="flex-1 text-[18px] font-semibold text-[#087F5B] ml-2 h-full"
+                    placeholder="0"
                     placeholderTextColor="#8A8F87"
                     keyboardType="numeric"
                     value={price}
                     onChangeText={setPrice}
                   />
-                  <View className="border-l border-[#ECECEC] pl-3 py-1">
-                    <Text className="text-[14px] text-[#8A8F87]">/ton</Text>
-                  </View>
                 </View>
               </View>
             )}
@@ -463,44 +500,28 @@ export default function UpdatePostScreen() {
 
           {/* 7. Pickup Location */}
           <View className="mb-6">
-            <View className="flex-row justify-between items-end mb-3">
-              <Text className="text-[18px] font-semibold text-[#1b1c1c]">Pickup Location</Text>
-              <TouchableOpacity className="flex-row items-center">
-                <MaterialIcons name="edit" size={14} color="#006d37" />
-                <Text className="text-[12px] text-[#006d37] font-medium ml-1">Edit</Text>
-              </TouchableOpacity>
-            </View>
-            <View className="bg-white rounded-[20px] border border-[#ECECEC] overflow-hidden">
-              <View className="h-28 bg-[#E4E9F2] items-center justify-center">
-                <View className="bg-[#27ae60] p-1.5 rounded-full shadow-sm">
-                  <MaterialIcons name="location-on" size={20} color="white" />
-                </View>
-              </View>
-              <View className="p-3 flex-row items-center bg-white">
-                <MaterialIcons name="my-location" size={20} color="#006d37" />
-                <View className="ml-3">
-                  <Text className="text-[14px] text-[#1b1c1c] font-medium">1428 Elm Street</Text>
-                  <Text className="text-[12px] text-[#8A8F87]">Seattle, WA 98101</Text>
-                </View>
-              </View>
-            </View>
+            <Text className="text-[18px] font-semibold text-[#172B2A] mb-3">Lieu de collecte</Text>
+            <PickupLocationMap
+              backendLocation={backendLocation}
+              onLocationSelect={setSelectedLocation}
+            />
           </View>
         </ScrollView>
 
         {/* Fixed Bottom Button */}
-        <View className="absolute bottom-0 w-full bg-white px-4 py-4 border-t border-[#ECECEC]" style={{ paddingBottom: Platform.OS === 'ios' ? 34 : 16 }}>
+        <View className="absolute bottom-0 w-full bg-[#EBFEF4] px-4 py-3 border-t border-[#BDC9C1]" style={{ paddingBottom: Platform.OS === 'ios' ? 34 : 16 }}>
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={handleUpdate}
             disabled={isPublishing || isUploading}
-            className="w-full bg-[#006d37] rounded-full h-14 flex-row justify-center items-center shadow-sm"
+            className="w-full bg-[#087F5B] rounded-[12px] h-12 flex-row justify-center items-center"
           >
             {isPublishing ? (
               <ActivityIndicator color="white" />
             ) : (
               <>
                 <MaterialCommunityIcons name="update" size={22} color="white" />
-                <Text className="text-white text-[16px] font-semibold ml-2">Update Listing</Text>
+                <Text className="text-white text-[16px] font-semibold ml-2">Enregistrer les modifications</Text>
               </>
             )}
           </TouchableOpacity>

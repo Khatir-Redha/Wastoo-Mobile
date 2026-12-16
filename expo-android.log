@@ -1,0 +1,34 @@
+env: load .env
+env: export EXPO_PUBLIC_API_URL EXPO_PUBLIC_MAPTILER_API_KEY
+Starting project at C:\Users\lenovo\shared-projects\Wastoo\mobile
+Using src/app as the root directory for Expo Router.
+Starting Metro Bundler
+› Opening exp+wastoo://expo-development-client/?url=http%3A%2F%2F192.168.47.116%3A8081 on Pixel_5
+Waiting on http://localhost:8081
+Logs for your project will appear below.
+Android node_modules\expo-router\entry.js ▓▓▓▓▓▓▓▓░░░░░░░░ 56.0% ( 919/1228)
+Android Bundling failed 4020ms node_modules\expo-router\entry.js (4121 modules)
+Unable to resolve "../../assets/icons/Wastoo_app_logo.svg" from "src\components\layout\ScreenHeader.tsx"
+[0m [90m 90 |[39m         [33m>[39m
+ [90m 91 |[39m           [33m<[39m[33mImage[39m
+[31m[1m>[22m[39m[90m 92 |[39m             source[33m=[39m{require([32m'../../assets/icons/Wastoo_app_logo.svg'[39m)}
+ [90m    |[39m                              [31m[1m^[22m[39m
+ [90m 93 |[39m             style[33m=[39m{styles[33m.[39mlogo}
+ [90m 94 |[39m             contentFit[33m=[39m[32m"contain"[39m
+ [90m 95 |[39m           [33m/[39m[33m>[39m[0m
+
+Import stack:
+
+ src\components\layout\ScreenHeader.tsx
+ | import "../../assets/icons/Wastoo_app_logo.svg"
+
+ src\components\ui\index.ts
+ | import "../layout/ScreenHeader"
+
+ src\app\citizen\(tabs)\profile.tsx
+ | import "../../../components/ui"
+
+ src\app (require.context)
+
+
+C:\Users\lenovo\shared-projects\Wastoo\mobile>

@@ -1,46 +1,52 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View, Text, ActivityIndicator, TouchableOpacity,
-  ScrollView, Image, SafeAreaView, Platform, StyleSheet
+  View, Text, ActivityIndicator, TouchableOpacity, StyleSheet
 } from 'react-native';
+import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import RequestService, { Request, RequestStatus } from '../../../../services/request.service';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import PickupService, { getPickupCreatedAt, Pickup, PickupStatus } from '../../../../services/pickup.service';
 import PostService, { Post } from '../../../../services/post.service';
 import { theme } from '../../../theme/tokens';
-import ScreenHeader from '../../../components/collector/ScreenHeader';
-import { getPostQuantities } from '../../../utils/post-quantities';
-import { ConfirmSheet, useToast } from '../../../components/ui';
+import { ScreenContainer, ScreenHeader, ListContainer, useToast } from '../../../components/ui';
+import { useAuth } from '../../../../context/AuthProvider';
+import { normalizeImageUrl } from '../../../utils/image-utils';
 
-const STATUS_STYLES: Record<RequestStatus, { bg: string; text: string; icon: string }> = {
-  PENDING: { bg: '#FFF8E1', text: '#F59E0B', icon: 'clock-outline' },
-  ACCEPTED: { bg: '#EFF6FF', text: '#3B82F6', icon: 'check-circle-outline' },
-  REJECTED: { bg: '#FEF2F2', text: '#EF4444', icon: 'close-circle-outline' },
-  WITHDRAWN: { bg: '#F4F4F4', text: '#6D7A6E', icon: 'undo-outline' },
+const PICKUP_STATUS_CONFIG: Record<PickupStatus, { label: string; bg: string; text: string; icon: string }> = {
+  PENDING: { label: 'En attente', bg: '#FFF8E1', text: '#F59E0B', icon: 'clock-outline' },
+  REQUESTED: { label: 'Demandé', bg: '#E8F8EE', text: '#1E5631', icon: 'clipboard-outline' },
+  ASSIGNED: { label: 'Assignée', bg: '#E8F8EE', text: '#087F5B', icon: 'truck-outline' },
+  IN_TRANSIT: { label: 'En route', bg: '#FFF4E6', text: '#E67E22', icon: 'truck-fast-outline' },
+  COLLECTED_PENDING_VERIFICATION: { label: 'En pesée', bg: '#F5F3FF', text: '#8B5CF6', icon: 'package-variant-closed' },
+  COMPLETED: { label: 'Collectée', bg: '#E8F8EE', text: '#1E5631', icon: 'check-circle-outline' },
+  CANCELED: { label: 'Annulée', bg: '#FEF2F2', text: '#EF4444', icon: 'cancel-outline' },
 };
 
-const formatStatus = (s: string) => s.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+const getQuantityUnit = (category: string | undefined): string => {
+  const liquidCategories = ['ORGANIC', 'HAZARDOUS'];
+  return liquidCategories.includes(category || '') ? 'L' : 'kg';
+};
 
 export default function CollectorRequestDetailScreen() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const { showToast } = useToast();
+  const { user } = useAuth();
 
-  const [request, setRequest] = useState<Request | null>(null);
+  const [pickup, setPickup] = useState<Pickup | null>(null);
   const [post, setPost] = useState<Post | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 
-  // ConfirmSheet states
-  const [showWithdrawSheet, setShowWithdrawSheet] = useState(false);
-
   useEffect(() => {
     const load = async () => {
       try {
-        const requestData = await RequestService.getRequestById(Number(id));
-        setRequest(requestData);
-        if (requestData.post) {
-          const postData = await PostService.getPostById(requestData.post_id);
+        const pickupId = Array.isArray(id) ? Number(id[0]) : Number(id);
+        if (isNaN(pickupId)) return;
+        const pickupData = await PickupService.getPickupById(pickupId);
+        setPickup(pickupData);
+        if (pickupData.post_id) {
+          const postData = await PostService.getPostById(pickupData.post_id);
           setPost(postData);
         }
       } catch (e) {
@@ -52,24 +58,21 @@ export default function CollectorRequestDetailScreen() {
     if (id) load();
   }, [id]);
 
-  const handleWithdrawConfirm = async () => {
+  const handleCancelPickup = async () => {
+    if (!pickup) return;
     setActionLoading(true);
     try {
-      await RequestService.withdrawRequest(Number(id));
-      setRequest(prev => prev ? { ...prev, status: RequestStatus.WITHDRAWN } : prev);
-      showToast('Request withdrawn', 'success');
+      await PickupService.cancelPickup(pickup.id);
+      showToast('Collecte annulée', 'success');
       router.back();
     } catch (err: any) {
-      showToast(err?.response?.data?.message || 'Failed to withdraw request', 'error');
+      showToast(err?.response?.data?.message || 'Échec de l\'annulation', 'error');
     } finally {
       setActionLoading(false);
-      setShowWithdrawSheet(false);
     }
   };
 
-  const handleWithdrawPress = () => {
-    setShowWithdrawSheet(true);
-  };
+  const isCollector = user?.id === pickup?.collector_id;
 
   if (loading) {
     return (
@@ -79,52 +82,69 @@ export default function CollectorRequestDetailScreen() {
     );
   }
 
-  if (!request) {
+  if (!pickup || !post) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <ScreenHeader title="Request not found" showBack={true} subtitle="" />
+      <ScreenContainer
+        backgroundColor={theme.colors.canvas.secondary}
+        contentContainerStyle={{ paddingHorizontal: 0 }}
+      >
+        <ScreenHeader
+          title="Pickup not found"
+          showBack={true}
+          showBell={false}
+          backgroundColor={theme.colors.canvas.secondary}
+        />
         <View style={styles.errorContainer}>
-          <MaterialCommunityIcons name="clipboard-alert-outline" size={56} color={theme.colors.text.tertiary} />
-          <Text style={styles.errorTitle}>Request not found</Text>
+          <MaterialCommunityIcons name="truck-alert-outline" size={56} color={theme.colors.text.tertiary} />
+          <Text style={styles.errorTitle}>Pickup not found</Text>
           <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
             <Text style={styles.backButtonText}>Go Back</Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </ScreenContainer>
     );
   }
 
-  const statusStyle = STATUS_STYLES[request.status as RequestStatus] || STATUS_STYLES.PENDING;
-  const postTitle = request.post?.title || 'Unknown Post';
-  const postCategory = request.post?.category || 'Unknown';
-  const requestedQty = request.requested_quantity;
-  const unit = ['ORGANIC', 'HAZARDOUS'].includes(postCategory) ? 'L' : 'kg';
-  const imageUrl = request.post?.images?.[0]?.url?.trim()
-    ? request.post.images[0].url.replace('http://', 'https://')
+  const statusConfig = PICKUP_STATUS_CONFIG[pickup.status] || PICKUP_STATUS_CONFIG.PENDING;
+  const postTitle = post.title || 'Unknown Post';
+  const postCategory = post.category || 'Unknown';
+  const unit = getQuantityUnit(post.category);
+  const createdAt = getPickupCreatedAt(pickup);
+  const requestDate = createdAt && !Number.isNaN(new Date(createdAt).getTime())
+    ? new Date(createdAt).toLocaleDateString('fr-FR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })
+    : 'Date unavailable';
+  const imageUrl = post.images?.[0]?.url?.trim()
+    ? normalizeImageUrl(post.images[0].url).url
     : 'https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80';
 
-  // Get quantities using the shared helper
-  const requestPostQuantities = getPostQuantities(request.post);
-  const availableQty = requestPostQuantities.available;
-
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScreenHeader title={post?.title ?? "Request Details"} showBack={true} />
+    <ScreenContainer
+      backgroundColor={theme.colors.canvas.secondary}
+      contentContainerStyle={{ paddingHorizontal: 0 }}
+    >
+      <ScreenHeader
+        title={post.title ?? "Pickup Details"}
+        showBack={true}
+        showBell={true}
+        backgroundColor={theme.colors.canvas.secondary}
+      />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-
+      <ListContainer contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
         {/* Status Badge */}
         <View style={styles.statusSection}>
-          <View style={[styles.statusBadge, { backgroundColor: statusStyle.bg }]}>
-            <MaterialCommunityIcons name={statusStyle.icon as any} size={20} color={statusStyle.text} />
-            <Text style={{ color: statusStyle.text, ...styles.statusText }}>
-              {formatStatus(request.status)}
+          <View style={[styles.statusBadge, { backgroundColor: statusConfig.bg }]}>
+            <MaterialCommunityIcons name={statusConfig.icon as any} size={20} color={statusConfig.text} />
+            <Text style={{ color: statusConfig.text, ...styles.statusText }}>
+              {statusConfig.label}
             </Text>
           </View>
           <Text style={styles.requestDate}>
-            Submitted {new Date(request.created_at).toLocaleDateString('en-GB', {
-              weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
-            })}
+            {requestDate}
           </Text>
         </View>
 
@@ -138,7 +158,7 @@ export default function CollectorRequestDetailScreen() {
               <View style={styles.postMeta}>
                 <View style={styles.metaItem}>
                   <MaterialCommunityIcons name="scale" size={14} color={theme.colors.text.tertiary} />
-                  <Text style={styles.metaText}>{requestedQty} {unit} requested</Text>
+                  <Text style={styles.metaText}>{pickup.collected_weight ?? post.quantity ?? 0} {unit}</Text>
                 </View>
                 <View style={styles.metaItem}>
                   <MaterialCommunityIcons name="tag" size={14} color={theme.colors.text.tertiary} />
@@ -146,103 +166,71 @@ export default function CollectorRequestDetailScreen() {
                     {postCategory.charAt(0) + postCategory.slice(1).toLowerCase()}
                   </Text>
                 </View>
+                {post.address && (
+                  <View style={styles.metaItem}>
+                    <MaterialCommunityIcons name="map-marker" size={14} color={theme.colors.text.tertiary} />
+                    <Text style={styles.metaText} numberOfLines={1}>{post.address}</Text>
+                  </View>
+                )}
               </View>
-              {availableQty !== null && (
-                <View style={styles.metaItem}>
-                  <MaterialCommunityIcons name="package-variant" size={14} color={theme.colors.emerald[600]} />
-                  <Text style={{ ...styles.metaText, color: theme.colors.emerald[600] }}>
-                    {availableQty} {unit} available
-                  </Text>
-                </View>
-              )}
-              {post?.address && (
-                <View style={styles.metaItem}>
-                  <MaterialCommunityIcons name="map-marker" size={14} color={theme.colors.text.tertiary} />
-                  <Text style={styles.metaText} numberOfLines={1}>{post.address}</Text>
-                </View>
-              )}
             </View>
           </View>
-          {post?.description && (
+          {post.description && (
             <Text style={styles.postDescription}>{post.description}</Text>
           )}
         </View>
 
-        {/* Pickup Info - if accepted */}
-        {request.status === RequestStatus.ACCEPTED && request.pickup && (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>PICKUP DETAILS</Text>
-            <View style={styles.pickupInfo}>
-              <View style={styles.pickupRow}>
-                <MaterialCommunityIcons name="truck-outline" size={18} color={theme.colors.emerald[600]} />
-                <Text style={styles.pickupText}>Pickup created: #{request.pickup.id}</Text>
-              </View>
-              <View style={styles.pickupRow}>
-                <MaterialCommunityIcons name="progress-check" size={18} color={theme.colors.emerald[600]} />
-                <Text style={styles.pickupText}>
-                  Status: {formatStatus(request.pickup.status)}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => router.push(`/collector/pickup/${request.pickup!.id}`)}
-                style={styles.viewPickupButton}
-              >
-                <Text style={styles.viewPickupButtonText}>View Pickup Details</Text>
-              </TouchableOpacity>
+        {/* Pickup Info */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>PICKUP DETAILS</Text>
+          <View style={styles.pickupInfo}>
+            <View style={styles.pickupRow}>
+              <MaterialCommunityIcons name="truck-outline" size={18} color={theme.colors.emerald[600]} />
+              <Text style={styles.pickupText}>Pickup #{pickup.id}</Text>
+            </View>
+            <View style={styles.pickupRow}>
+              <MaterialCommunityIcons name="progress-check" size={18} color={theme.colors.emerald[600]} />
+              <Text style={styles.pickupText}>
+                Status: {statusConfig.label}
+              </Text>
             </View>
           </View>
-        )}
+        </View>
 
         {/* Actions */}
         <View style={styles.actionsSection}>
-          {request.status === RequestStatus.PENDING && (
+          {isCollector && pickup.status === PickupStatus.PENDING && (
             <TouchableOpacity
-              onPress={handleWithdrawPress}
+              onPress={handleCancelPickup}
               disabled={actionLoading}
               style={[styles.withdrawButton, actionLoading && styles.buttonDisabled]}
             >
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
-                <Text style={styles.withdrawButtonText}>Withdraw Request</Text>
+                <Text style={styles.withdrawButtonText}>Annuler</Text>
               )}
             </TouchableOpacity>
           )}
-
-          {request.status === RequestStatus.REJECTED && (
+          {pickup.status === PickupStatus.COMPLETED && (
             <View style={styles.rejectedNotice}>
               <MaterialCommunityIcons name="information-outline" size={18} color={theme.colors.text.tertiary} />
               <Text style={styles.rejectedText}>
-                This request was declined by the supplier. You can submit a new request for this post if it's still available.
+                Cette collecte a été complétée.
               </Text>
             </View>
           )}
-
-          {request.status === RequestStatus.WITHDRAWN && (
+          {pickup.status === PickupStatus.CANCELED && (
             <View style={styles.withdrawnNotice}>
               <MaterialCommunityIcons name="information-outline" size={18} color={theme.colors.text.tertiary} />
               <Text style={styles.withdrawnText}>
-                You withdrew this request. The reserved quantity has been released.
+                Cette collecte a été annulée.
               </Text>
             </View>
           )}
         </View>
-      </ScrollView>
-
-      {/* ConfirmSheet */}
-      <ConfirmSheet
-        visible={showWithdrawSheet}
-        onClose={() => setShowWithdrawSheet(false)}
-        title="Withdraw Request"
-        message="Are you sure you want to withdraw this request? The reserved quantity will be released."
-        confirmText="Withdraw"
-        cancelText="Cancel"
-        onConfirm={handleWithdrawConfirm}
-        loading={actionLoading}
-        variant="destructive"
-        icon="undo-outline"
-      />
-    </SafeAreaView>
+      </ListContainer>
+    </ScreenContainer>
   );
 }
 
@@ -283,9 +271,13 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   scrollContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: theme.layout.compactPadding,
     paddingTop: 20,
     paddingBottom: 40,
+  },
+  listContent: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingBottom: theme.layout.tabBarBottom,
   },
   statusSection: {
     alignItems: 'center',
@@ -378,18 +370,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: theme.typography.fontFamily.medium,
     color: theme.colors.text.primary,
-  },
-  viewPickupButton: {
-    marginTop: 8,
-    paddingVertical: 12,
-    backgroundColor: theme.colors.emerald[500],
-    borderRadius: theme.radius.md,
-    alignItems: 'center',
-  },
-  viewPickupButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontFamily: theme.typography.fontFamily.semiBold,
   },
   actionsSection: {
     paddingHorizontal: 4,

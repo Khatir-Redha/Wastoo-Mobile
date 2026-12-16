@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, Alert, ScrollView, SafeAreaView, StyleSheet, TextInput } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, ScrollView, StyleSheet, TextInput } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -9,6 +10,7 @@ import { theme } from '../../theme/tokens';
 import ScreenHeader from '../../components/collector/ScreenHeader';
 import Toast from '../../components/ui/Toast';
 import ConfirmSheet from '../../components/ui/ConfirmSheet';
+import { normalizeImageUrl, getFallbackImageUrl } from '../../utils/image-utils';
 
 export default function VerifyPickupScreen() {
   const router = useRouter();
@@ -20,8 +22,7 @@ export default function VerifyPickupScreen() {
   const [actionLoading, setActionLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [confirmVisible, setConfirmVisible] = useState(false);
-  const [pendingAction, setPendingAction] = useState<'verify' | 'reject' | null>(null);
-  const [rejectionWeight, setRejectionWeight] = useState('');
+  const [pendingAction, setPendingAction] = useState<'verify' | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -33,23 +34,13 @@ export default function VerifyPickupScreen() {
     setActionLoading(true);
     try {
       if (pendingAction === 'verify') {
-        await PickupService.verifyCollection(pickup.id, true);
+        const weightNum = pickup.collected_weight ?? 0;
+        await PickupService.validateCompletedPickup(pickup.id, weightNum);
         showToast('Collection verified successfully');
         setPickup(prev => prev ? { ...prev, status: PickupStatus.COMPLETED } : prev);
-      } else if (pendingAction === 'reject') {
-        const weightNum = parseFloat(rejectionWeight);
-        if (isNaN(weightNum) || weightNum < 0) {
-          Alert.alert('Invalid Weight', 'Please enter a valid collected weight (0 or greater).');
-          setActionLoading(false);
-          return;
-        }
-        await PickupService.verifyCollection(pickup.id, false, weightNum);
-        showToast('Collection rejected, pickup returned to In Transit');
-        setPickup(prev => prev ? { ...prev, status: PickupStatus.IN_TRANSIT } : prev);
       }
       setConfirmVisible(false);
       setPendingAction(null);
-      setRejectionWeight('');
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Failed to process action';
       showToast(msg, 'error');
@@ -64,22 +55,15 @@ export default function VerifyPickupScreen() {
     setConfirmVisible(true);
   };
 
-  const handleReject = () => {
-    if (!pickup) return;
-    setPendingAction('reject');
-    setConfirmVisible(true);
-  };
-
   useEffect(() => {
     const load = async () => {
       try {
-        const all: Pickup[] = await PickupService.getAllPickups();
-        const found = all.find(p => p.id.toString() === id?.toString());
-        if (found) {
-          setPickup(found);
-          const postData = await PostService.getPostById(found.post_id);
-          setPost(postData);
-        }
+        const pickupId = Array.isArray(id) ? Number(id[0]) : Number(id);
+        if (isNaN(pickupId)) return;
+        const found = await PickupService.getPickupById(pickupId);
+        setPickup(found);
+        const postData = await PostService.getPostById(found.post_id);
+        setPost(postData);
       } catch (e) {
         console.error(e);
       } finally {
@@ -123,8 +107,8 @@ export default function VerifyPickupScreen() {
   }[pickup.status] || { bg: '#F4F4F4', text: '#6D7A6E', label: pickup.status };
 
   const imageUrl = post?.images?.[0]?.url?.trim()
-    ? post.images[0].url.replace('http://', 'https://')
-    : 'https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80';
+    ? normalizeImageUrl(post.images[0].url).url
+    : getFallbackImageUrl();
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -185,22 +169,16 @@ export default function VerifyPickupScreen() {
           )}
         </View>
 
-        {/* ── Agreed & Reported Quantity ── */}
-        {pickup.request && (
+        {/* ── Reported Quantity ── */}
+        {pickup.collected_weight !== null && pickup.collected_weight !== undefined && (
           <View style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>QUANTITY</Text>
             <View style={styles.quantityRow}>
               <MaterialCommunityIcons name="weight-kilogram" size={24} color={theme.colors.emerald[600]} />
               <View style={styles.quantityInfo}>
-                <Text style={styles.quantityLabel}>Agreed Quantity</Text>
-                <Text style={styles.quantityValue}>{pickup.request.requested_quantity} kg</Text>
+                <Text style={styles.quantityLabel}>Reported by Collector</Text>
+                <Text style={styles.quantityValue}>{pickup.collected_weight} kg</Text>
               </View>
-              {pickup.collected_weight !== null && pickup.collected_weight !== undefined && (
-                <View style={styles.quantityInfo}>
-                  <Text style={styles.quantityLabel}>Reported by Collector</Text>
-                  <Text style={styles.quantityValue}>{pickup.collected_weight} kg</Text>
-                </View>
-              )}
             </View>
           </View>
         )}
@@ -269,23 +247,13 @@ export default function VerifyPickupScreen() {
       {/* ── Actions (supplier-specific) ── */}
       <View style={styles.actionSection}>
         {pickup.status === PickupStatus.COLLECTED_PENDING_VERIFICATION && (
-          <>
-            <TouchableOpacity
-              onPress={handleReject}
-              style={styles.rejectButton}
-            >
-              <MaterialCommunityIcons name="close-circle-outline" size={22} color="white" />
-              <Text style={styles.actionButtonText}>Reject & Request Re-collection</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={handleVerify}
-              style={styles.verifyButton}
-            >
-              <Feather name="check-circle" size={22} color="white" />
-              <Text style={styles.actionButtonText}>Verify & Complete</Text>
-            </TouchableOpacity>
-          </>
+          <TouchableOpacity
+            onPress={handleVerify}
+            style={styles.verifyButton}
+          >
+            <Feather name="check-circle" size={22} color="white" />
+            <Text style={styles.actionButtonText}>Verify & Complete</Text>
+          </TouchableOpacity>
         )}
 
         {pickup.status === PickupStatus.COMPLETED && (
@@ -295,52 +263,22 @@ export default function VerifyPickupScreen() {
           </View>
         )}
 
-        {pickup.status === PickupStatus.IN_TRANSIT && (
-          <View style={styles.rejectedContainer}>
-            <MaterialCommunityIcons name="alert-circle-outline" size={20} color={theme.colors.warning[500]} />
-            <Text style={styles.rejectedText}>
-              Collection was rejected. Collector needs to re-collect and report again.
-            </Text>
-          </View>
-        )}
-
       </View>
 
       {toast && <Toast visible={true} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
       <ConfirmSheet
         visible={confirmVisible}
-        onClose={() => { setConfirmVisible(false); setPendingAction(null); setRejectionWeight(''); }}
-        title={pendingAction === 'verify' ? 'Verify Collection' : 'Reject Collection'}
-        message={
-          pendingAction === 'verify'
-            ? `Confirm the collected weight of ${pickup.collected_weight} kg and complete this pickup?`
-            : 'Reject the reported quantity. The pickup will return to In Transit for the collector to re-collect. Enter the correct collected weight in the field below:'
-        }
-        confirmText={pendingAction === 'verify' ? 'Yes, Verify' : 'Yes, Reject'}
+        onClose={() => { setConfirmVisible(false); setPendingAction(null); }}
+        title="Verify Collection"
+        message={`Confirm the collected weight of ${pickup.collected_weight} kg and complete this pickup?`}
+        confirmText="Yes, Verify"
         cancelText="Cancel"
         onConfirm={handleConfirmAction}
-        onCancel={() => { setConfirmVisible(false); setPendingAction(null); setRejectionWeight(''); }}
+        onCancel={() => { setConfirmVisible(false); setPendingAction(null); }}
         loading={actionLoading}
-        variant={pendingAction === 'verify' ? 'default' : 'destructive'}
-        icon={pendingAction === 'verify' ? 'check-circle-outline' : 'alert-circle-outline'}
+        variant="default"
+        icon="check-circle-outline"
       />
-      {pendingAction === 'reject' && confirmVisible && (
-        <View style={styles.rejectionInputContainer}>
-          <Text style={styles.rejectionInputLabel}>Correct Weight (kg) <Text style={styles.requiredMarker}>*</Text></Text>
-          <View style={styles.rejectionInputWrapper}>
-            <MaterialCommunityIcons name="scale" size={20} color={theme.colors.warning[500]} style={styles.rejectionInputIcon} />
-            <TextInput
-              style={styles.rejectionInput}
-              placeholder="0.0"
-              placeholderTextColor={theme.colors.text.tertiary}
-              keyboardType="decimal-pad"
-              value={rejectionWeight}
-              onChangeText={setRejectionWeight}
-            />
-            <Text style={styles.unitText}>kg</Text>
-          </View>
-        </View>
-      )}
     </SafeAreaView>
   );
 }

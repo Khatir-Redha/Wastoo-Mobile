@@ -1,47 +1,59 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View, Text, ActivityIndicator, TouchableOpacity,
-  ScrollView, SafeAreaView, StyleSheet
+  View,
+  Text,
+  ActivityIndicator,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  Alert
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import RequestService, { Request, RequestStatus } from '../../../../services/request.service';
+import PickupService, { Pickup, PickupStatus } from '../../../../services/pickup.service';
 import PostService, { Post } from '../../../../services/post.service';
+import { useAuth } from '../../../../context/AuthProvider';
 import { Image } from 'expo-image';
+import { useToast } from '../../../components/ui';
 import { theme } from '../../../theme/tokens';
-import { getPostQuantities } from '../../../utils/post-quantities';
-import { ConfirmSheet, useToast } from '../../../components/ui';
+import { normalizeImageUrl, getFallbackImageUrl } from '../../../utils/image-utils';
+import { ScreenContainer, ScreenHeader, SectionContainer, ListContainer } from '../../../components/ui';
 
-const STATUS_STYLES: Record<RequestStatus, { bg: string; text: string; icon: string }> = {
-  PENDING: { bg: '#FFF8E1', text: '#F59E0B', icon: 'clock-outline' },
-  ACCEPTED: { bg: '#EFF6FF', text: '#3B82F6', icon: 'check-circle-outline' },
-  REJECTED: { bg: '#FEF2F2', text: '#EF4444', icon: 'close-circle-outline' },
-  WITHDRAWN: { bg: '#F4F4F4', text: '#6D7A6E', icon: 'undo-outline' },
+const PICKUP_STATUS_CONFIG: Record<PickupStatus, { label: string; bg: string; text: string; icon: string }> = {
+  PENDING: { label: 'En attente', bg: '#FFF8E1', text: '#F59E0B', icon: 'clock-outline' },
+  REQUESTED: { label: 'Demandé', bg: '#E8F8EE', text: '#1E5631', icon: 'clipboard-outline' },
+  ASSIGNED: { label: 'Assignée', bg: '#E8F8EE', text: '#087F5B', icon: 'truck-outline' },
+  IN_TRANSIT: { label: 'En route', bg: '#FFF4E6', text: '#E67E22', icon: 'truck-fast-outline' },
+  COLLECTED_PENDING_VERIFICATION: { label: 'En pesée', bg: '#F5F3FF', text: '#8B5CF6', icon: 'package-variant-closed' },
+  COMPLETED: { label: 'Collectée', bg: '#E8F8EE', text: '#1E5631', icon: 'check-circle-outline' },
+  CANCELED: { label: 'Annulée', bg: '#FEF2F2', text: '#EF4444', icon: 'cancel-outline' },
 };
 
-const formatStatus = (s: string) => s.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+const getQuantityUnit = (category: string | undefined): string => {
+  const liquidCategories = ['ORGANIC', 'HAZARDOUS'];
+  return liquidCategories.includes(category || '') ? 'L' : 'kg';
+};
 
 export default function CitizenRequestDetailScreen() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const { showToast } = useToast();
+  const { user } = useAuth();
 
-  const [request, setRequest] = useState<Request | null>(null);
+  const [pickup, setPickup] = useState<Pickup | null>(null);
   const [post, setPost] = useState<Post | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 
-  // ConfirmSheet states
-  const [showAcceptSheet, setShowAcceptSheet] = useState(false);
-  const [showRejectSheet, setShowRejectSheet] = useState(false);
-
   useEffect(() => {
     const load = async () => {
       try {
-        const requestData = await RequestService.getRequestById(Number(id));
-        setRequest(requestData);
-        if (requestData.post_id) {
-          const postData = await PostService.getPostById(requestData.post_id);
+        const pickupId = Array.isArray(id) ? Number(id[0]) : Number(id);
+        if (isNaN(pickupId)) return;
+        const pickupData = await PickupService.getPickupById(pickupId);
+        setPickup(pickupData);
+        if (pickupData.post_id) {
+          const postData = await PostService.getPostById(pickupData.post_id);
           setPost(postData);
         }
       } catch (e) {
@@ -53,49 +65,32 @@ export default function CitizenRequestDetailScreen() {
     if (id) load();
   }, [id]);
 
-  const handleAcceptPress = () => {
-    setShowAcceptSheet(true);
-  };
-
-  const handleRejectPress = () => {
-    setShowRejectSheet(true);
-  };
-
-  const handleAcceptConfirm = async () => {
+  const handleCancelPickup = async () => {
+    if (!pickup) return;
     setActionLoading(true);
     try {
-      const updatedRequest = await RequestService.updateRequestStatus(Number(id), RequestStatus.ACCEPTED);
-      if (updatedRequest.status === RequestStatus.ACCEPTED) {
-        setRequest(updatedRequest);
-        showToast('Request accepted. A pickup was created.', 'success');
-        // Navigate back to requests list
-        router.back();
-      } else {
-        showToast('Failed to accept request', 'error');
-      }
+      await PickupService.cancelPickup(pickup.id);
+      showToast('Collecte annulée', 'success');
+      router.back();
     } catch (err: any) {
-      showToast(err?.response?.data?.message || 'Failed to accept request', 'error');
+      showToast(err?.response?.data?.message || 'Échec de l\'annulation', 'error');
     } finally {
       setActionLoading(false);
-      setShowAcceptSheet(false);
     }
   };
 
-  const handleRejectConfirm = async () => {
+  const handleValidateCompleted = async () => {
+    if (!pickup) return;
     setActionLoading(true);
     try {
-      const updatedRequest = await RequestService.updateRequestStatus(Number(id), RequestStatus.REJECTED);
-      if (updatedRequest.status === RequestStatus.REJECTED) {
-        setRequest(updatedRequest);
-        showToast('Request rejected', 'success');
-      } else {
-        showToast('Failed to reject request', 'error');
-      }
+      const weightNum = pickup.collected_weight ?? 0;
+      await PickupService.validateCompletedPickup(pickup.id, weightNum);
+      showToast('Collecte validée', 'success');
+      router.back();
     } catch (err: any) {
-      showToast(err?.response?.data?.message || 'Failed to reject request', 'error');
+      showToast(err?.response?.data?.message || 'Échec de la validation', 'error');
     } finally {
       setActionLoading(false);
-      setShowRejectSheet(false);
     }
   };
 
@@ -107,56 +102,42 @@ export default function CitizenRequestDetailScreen() {
     );
   }
 
-  if (!request) {
+  if (!pickup || !post) {
     return (
-      <SafeAreaView style={styles.errorContainer}>
-        <MaterialCommunityIcons name="clipboard-alert-outline" size={56} color={theme.colors.text.tertiary} />
-        <Text style={styles.errorTitle}>Request not found</Text>
+      <View style={styles.errorContainer}>
+        <MaterialCommunityIcons name="truck-alert-outline" size={56} color={theme.colors.text.tertiary} />
+        <Text style={styles.errorTitle}>Collecte introuvable</Text>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Text style={styles.backButtonText}>Go Back</Text>
+          <Text style={styles.backButtonText}>Retour</Text>
         </TouchableOpacity>
-      </SafeAreaView>
+      </View>
     );
   }
 
-  const statusStyle = STATUS_STYLES[request.status as RequestStatus] || STATUS_STYLES.PENDING;
-  const postTitle = request.post?.title || post?.title || 'Unknown Post';
-  const postCategory = request.post?.category || post?.category || 'Unknown';
-  const requestedQty = request.requested_quantity;
-  const unit = ['ORGANIC', 'HAZARDOUS'].includes(postCategory) ? 'L' : 'kg';
-  const imageUrl = request.post?.images?.[0]?.url?.trim()
-    ? request.post.images[0].url.replace('http://', 'https://')
-    : 'https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&q=80';
-  const collectorName = request.collector?.name || 'Unknown Collector';
-  const collectorPhone = request.collector?.phone || 'Not provided';
-
-  // Get quantities using the shared helper
-  const postQuantities = getPostQuantities(post || request.post || null);
-  const availableQty = postQuantities.available ?? 0;
+  const statusConfig = PICKUP_STATUS_CONFIG[pickup.status] || PICKUP_STATUS_CONFIG.PENDING;
+  const postTitle = post.title || 'Unknown Post';
+  const postCategory = post.category || 'Unknown';
+  const unit = getQuantityUnit(post.category);
+  const imageUrl = post.images?.[0]?.url?.trim()
+    ? normalizeImageUrl(post.images[0].url).url
+    : getFallbackImageUrl();
+  const isOwner = user?.id === post.author_id;
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton} accessibilityLabel="Back">
-          <Feather name="arrow-left" size={24} color={theme.colors.text.primary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Request #{request.id}</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+    <ScreenContainer backgroundColor={theme.colors.canvas.secondary}>
+      <ScreenHeader title={`Collecte #${pickup.id}`} showBack />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-
+      <ListContainer>
         {/* Status Badge */}
         <View style={styles.statusSection}>
-          <View style={[{ backgroundColor: statusStyle.bg }, styles.statusBadge]}>
-            <MaterialCommunityIcons name={statusStyle.icon as any} size={20} color={statusStyle.text} />
-            <Text style={{ color: statusStyle.text, ...styles.statusText }}>
-              {formatStatus(request.status)}
+          <View style={[{ backgroundColor: statusConfig.bg }, styles.statusBadge]}>
+            <MaterialCommunityIcons name={statusConfig.icon as any} size={20} color={statusConfig.text} />
+            <Text style={{ color: statusConfig.text, ...styles.statusText }}>
+              {statusConfig.label}
             </Text>
           </View>
           <Text style={styles.requestDate}>
-            Received {new Date(request.created_at).toLocaleDateString('en-GB', {
+            {new Date(pickup.createdAt).toLocaleDateString('fr-FR', {
               weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
             })}
           </Text>
@@ -172,186 +153,91 @@ export default function CitizenRequestDetailScreen() {
               <View style={styles.postMeta}>
                 <View style={styles.metaItem}>
                   <MaterialCommunityIcons name="scale" size={14} color={theme.colors.text.tertiary} />
-                  <Text style={styles.metaText}>{requestedQty} {unit} requested · {availableQty ?? 0} {unit} available</Text>
+                  <Text style={styles.metaText}>{pickup.collected_weight ?? post.quantity ?? 0} {unit}</Text>
                 </View>
                 <View style={styles.metaItem}>
                   <MaterialCommunityIcons name="tag" size={14} color={theme.colors.text.tertiary} />
-                  <Text style={styles.metaText}>
-                    {postCategory.charAt(0) + postCategory.slice(1).toLowerCase()}
-                  </Text>
+                  <Text style={styles.metaText}>{postCategory.charAt(0) + postCategory.slice(1).toLowerCase()}</Text>
                 </View>
+                {post.address && (
+                  <View style={styles.metaItem}>
+                    <MaterialCommunityIcons name="map-marker" size={14} color={theme.colors.text.tertiary} />
+                    <Text style={styles.metaText} numberOfLines={1}>{post.address}</Text>
+                  </View>
+                )}
               </View>
-              {post?.address && (
-                <View style={styles.metaItem}>
-                  <MaterialCommunityIcons name="map-marker" size={14} color={theme.colors.text.tertiary} />
-                  <Text style={styles.metaText} numberOfLines={1}>{post.address}</Text>
-                </View>
-              )}
             </View>
           </View>
-          {post?.description && (
+          {post.description && (
             <Text style={styles.postDescription}>{post.description}</Text>
           )}
         </View>
 
-        {/* Collector Info */}
+        {/* Pickup Schedule */}
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>COLLECTOR</Text>
-          <View style={styles.collectorRow}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>
-                {collectorName.charAt(0).toUpperCase()}
-              </Text>
+          <Text style={styles.sectionLabel}>SCHEDULE</Text>
+          <View style={styles.scheduleRow}>
+            <View style={styles.scheduleIcon}>
+              <MaterialCommunityIcons name="calendar" size={16} color="#1E5631" />
             </View>
             <View>
-              <Text style={styles.collectorName}>{collectorName}</Text>
-              <Text style={styles.collectorPhone}>{collectorPhone}</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Pending Requests Info */}
-        {postQuantities.pendingRequested !== null && postQuantities.pendingRequested > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>PENDING REQUESTS</Text>
-            <View style={styles.pendingInfo}>
-              <View style={styles.pendingRow}>
-                <MaterialCommunityIcons name="clock-outline" size={16} color={theme.colors.gold[500]} />
-                <Text style={styles.pendingText}>
-                  {postQuantities.pendingRequested} {unit} requested across pending request(s)
-                </Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* Message */}
-        {request.message && (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>COLLECTOR MESSAGE</Text>
-            <View style={styles.messageBubble}>
-              <Text style={styles.messageText}>{"\"" + request.message + "\""}</Text>
-            </View>
-          </View>
-        )}
-
-        {/* Pickup Info - if accepted */}
-        {request.status === RequestStatus.ACCEPTED && request.pickup && (
-          <View style={styles.section}>
-            <Text style={styles.sectionLabel}>PICKUP DETAILS</Text>
-            <View style={styles.pickupInfo}>
-              <View style={styles.pickupRow}>
-                <MaterialCommunityIcons name="truck-outline" size={18} color={theme.colors.emerald[600]} />
-                <Text style={styles.pickupText}>Pickup created: #{request.pickup.id}</Text>
-              </View>
-              <View style={styles.pickupRow}>
-                <MaterialCommunityIcons name="progress-check" size={18} color={theme.colors.emerald[600]} />
-                <Text style={styles.pickupText}>
-                  Status: {formatStatus(request.pickup.status)}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => router.push(`/pickups/${request.pickup!.id}`)}
-                style={styles.viewPickupButton}
-              >
-                <Text style={styles.viewPickupButtonText}>View Pickup Details</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-      </ScrollView>
-
-      {/* Bottom Action Bar - Fixed at bottom */}
-      {request.status === RequestStatus.PENDING && (
-        <View style={styles.bottomActionBar}>
-          {/* Warning when requested > available */}
-          {requestedQty > availableQty && (
-            <View style={styles.warningBar}>
-              <MaterialCommunityIcons name="alert-circle-outline" size={14} color={theme.colors.error} />
-              <Text style={styles.warningText}>
-                Requested {requestedQty} {unit} exceeds available {availableQty ?? 0} {unit}
+              <Text style={styles.scheduleLabel}>Date</Text>
+              <Text style={styles.scheduleValue}>
+                {pickup.scheduled_date
+                  ? new Date(pickup.scheduled_date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+                  : 'À confirmer'}
               </Text>
             </View>
+          </View>
+          {pickup.start_time && (
+            <View style={styles.scheduleRow}>
+              <View style={styles.scheduleIcon}>
+                <MaterialCommunityIcons name="clock" size={16} color="#1E5631" />
+              </View>
+              <View>
+                <Text style={styles.scheduleLabel}>Time Window</Text>
+                <Text style={styles.scheduleValue}>
+                  {pickup.start_time} – {pickup.end_time}
+                </Text>
+              </View>
+            </View>
           )}
-          <TouchableOpacity
-            onPress={handleRejectPress}
-            disabled={actionLoading}
-            style={[styles.rejectButton, actionLoading && styles.buttonDisabled]}
-            activeOpacity={0.8}
-          >
-            {actionLoading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <>
-                <MaterialCommunityIcons name="close" size={18} color="#FFFFFF" />
-                <Text style={styles.rejectButtonText}>Reject</Text>
-              </>
-            )}
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={handleAcceptPress}
-            disabled={actionLoading || requestedQty > availableQty}
-            style={[
-              styles.acceptButton,
-              (actionLoading || requestedQty > availableQty) && styles.buttonDisabled,
-            ]}
-            activeOpacity={0.8}
-          >
-            {actionLoading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <>
-                <MaterialCommunityIcons name="check" size={18} color="#FFFFFF" />
-                <Text style={styles.acceptButtonText}>Accept</Text>
-              </>
-            )}
-          </TouchableOpacity>
         </View>
-      )}
 
-      {request.status === RequestStatus.ACCEPTED && !request.pickup && (
-        <View style={styles.bottomActionBar}>
-          <TouchableOpacity
-            onPress={() => {
-              router.push(`/pickups/create?post_id=${request.post_id}&from_request=${request.id}`);
-            }}
-            style={styles.createPickupButton}
-            activeOpacity={0.8}
-          >
-            <MaterialCommunityIcons name="truck-plus-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.createPickupButtonText}>Create Pickup</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* ConfirmSheets */}
-      <ConfirmSheet
-        visible={showAcceptSheet}
-        onClose={() => setShowAcceptSheet(false)}
-        title="Accept Request"
-        message={`Accept ${collectorName}'s request for ${requestedQty} ${unit} of "${postTitle}"?`}
-        confirmText="Accept"
-        cancelText="Cancel"
-        onConfirm={handleAcceptConfirm}
-        loading={actionLoading}
-        variant="default"
-        icon="check-circle-outline"
-      />
-
-      <ConfirmSheet
-        visible={showRejectSheet}
-        onClose={() => setShowRejectSheet(false)}
-        title="Reject Request"
-        message={`Reject ${collectorName}'s request for ${requestedQty} ${unit} of "${postTitle}"?`}
-        confirmText="Reject"
-        cancelText="Cancel"
-        onConfirm={handleRejectConfirm}
-        loading={actionLoading}
-        variant="destructive"
-        icon="close-circle-outline"
-      />
-    </SafeAreaView>
+        {/* Owner Management Actions */}
+        {isOwner && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>GESTION</Text>
+            {pickup.status === PickupStatus.PENDING && (
+              <TouchableOpacity
+                onPress={handleCancelPickup}
+                disabled={actionLoading}
+                style={styles.cancelButton}
+              >
+                {actionLoading ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.cancelButtonText}>Annuler la collecte</Text>
+                )}
+              </TouchableOpacity>
+            )}
+            {pickup.status === PickupStatus.IN_TRANSIT && (
+              <TouchableOpacity
+                onPress={handleValidateCompleted}
+                disabled={actionLoading}
+                style={styles.validateButton}
+              >
+                {actionLoading ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.validateButtonText}>Valider la fin de la collecte</Text>
+                )}
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+      </ListContainer>
+    </ScreenContainer>
   );
 }
 
@@ -379,6 +265,17 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
+  backButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -399,16 +296,10 @@ const styles = StyleSheet.create({
   headerSpacer: {
     width: 44,
   },
-  backButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 20,
-    paddingBottom: 20,
+    paddingBottom: 100,
   },
   statusSection: {
     alignItems: 'center',
@@ -489,89 +380,32 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.regular,
     lineHeight: 20,
   },
-  collectorRow: {
+  scheduleRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+    alignItems: 'flex-start',
+    marginBottom: 10,
   },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: theme.colors.emerald[100],
+  scheduleIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#E8F8EE',
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 12,
   },
-  avatarText: {
-    color: theme.colors.emerald[700],
-    fontSize: 18,
-    fontFamily: theme.typography.fontFamily.bold,
+  scheduleLabel: {
+    fontSize: 11,
+    fontFamily: theme.typography.fontFamily.medium,
+    color: theme.colors.text.secondary,
+    marginTop: 4,
   },
-  collectorName: {
-    fontSize: 16,
+  scheduleValue: {
+    fontSize: 15,
     fontFamily: theme.typography.fontFamily.semiBold,
     color: theme.colors.text.primary,
   },
-  collectorPhone: {
-    marginTop: 2,
-    fontSize: 13,
-    fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.tertiary,
-  },
-  messageBubble: {
-    padding: 16,
-    backgroundColor: theme.colors.canvas.tertiary,
-    borderRadius: theme.radius.md,
-  },
-  messageText: {
-    fontSize: 14,
-    fontFamily: theme.typography.fontFamily.regular,
-    color: theme.colors.text.primary,
-    fontStyle: 'italic',
-  },
-  pickupInfo: {
-    gap: 12,
-  },
-  pickupRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  pickupText: {
-    fontSize: 14,
-    fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.primary,
-  },
-  viewPickupButton: {
-    marginTop: 8,
-    paddingVertical: 12,
-    backgroundColor: theme.colors.emerald[500],
-    borderRadius: theme.radius.md,
-    alignItems: 'center',
-  },
-  viewPickupButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontFamily: theme.typography.fontFamily.semiBold,
-  },
-  // Bottom Action Bar - Fixed at bottom with safe area
-  bottomActionBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingHorizontal: 20,
-    paddingBottom: 0,
-    paddingTop: 12,
-    backgroundColor: theme.colors.canvas.primary,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border.default,
-    flexDirection: 'row',
-    gap: 12,
-    minHeight: 52 + 34, // 52px button + iOS home indicator area
-  },
-  rejectButton: {
-    flex: 1,
+  cancelButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -581,13 +415,12 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     minHeight: 52,
   },
-  rejectButtonText: {
+  cancelButtonText: {
     color: '#FFFFFF',
     fontSize: 15,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
-  acceptButton: {
-    flex: 1,
+  validateButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -597,96 +430,9 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     minHeight: 52,
   },
-  acceptButtonText: {
+  validateButtonText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontFamily: theme.typography.fontFamily.semiBold,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  createPickupButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 14,
-    backgroundColor: theme.colors.emerald[600],
-    borderRadius: theme.radius.md,
-    minHeight: 52,
-  },
-  createPickupButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontFamily: theme.typography.fontFamily.semiBold,
-  },
-  warningBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#FFF5F5',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: theme.radius.md,
-    marginBottom: 12,
-  },
-  warningText: {
-    color: theme.colors.error,
-    fontSize: 12,
-    fontFamily: theme.typography.fontFamily.medium,
-    flex: 1,
-  },
-  pendingInfo: {
-    padding: 4,
-  },
-  pendingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  pendingText: {
-    fontSize: 13,
-    fontFamily: theme.typography.fontFamily.medium,
-    color: theme.colors.text.primary,
-  },
-  rejectedNotice: {
-    flexDirection: 'row',
-    gap: 10,
-    padding: 16,
-    backgroundColor: '#FFF5F5',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: theme.radius.md,
-  },
-  rejectedText: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: theme.typography.fontFamily.regular,
-    color: '#B91C1C',
-    lineHeight: 19,
-  },
-  withdrawnNotice: {
-    flexDirection: 'row',
-    gap: 10,
-    padding: 16,
-    backgroundColor: '#F4F4F4',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: theme.radius.md,
-  },
-  withdrawnText: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: theme.typography.fontFamily.regular,
-    color: '#6B7280',
-    lineHeight: 19,
-  },
-  backButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
 });

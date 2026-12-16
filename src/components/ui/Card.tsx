@@ -26,9 +26,9 @@ export default function Card({
 
   const paddingStyles = {
     none: 0,
-    sm: theme.spacing.md,
-    md: theme.spacing.lg,
-    lg: theme.spacing.xl,
+    sm: theme.spacing.sm,
+    md: theme.layout.cardPadding,
+    lg: theme.spacing.lg,
   };
 
   const variantStyles = {

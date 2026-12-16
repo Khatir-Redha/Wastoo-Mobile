@@ -1,14 +1,25 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, SafeAreaView, ScrollView, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+} from 'react-native';
 import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
 import { useAuth } from '../../../../context/AuthProvider';
 import { theme } from '../../../theme/tokens';
-import { Button } from '../../../components/ui';
-import ScreenHeader from '../../../components/collector/ScreenHeader';
-import { MaterialIcons } from '@expo/vector-icons';
+import { Card, ScreenContainer, ScreenHeader } from '../../../components/ui';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import EditProfileModal from '../../../components/profile/EditProfileModal';
+import { normalizeImageUrl } from '../../../utils/image-utils';
 
 export default function CollectorProfileScreen() {
   const { logout, user } = useAuth();
+  const router = useRouter();
+  const [editVisible, setEditVisible] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const getInitials = (name?: string) => {
     if (!name) return 'C';
@@ -18,182 +29,238 @@ export default function CollectorProfileScreen() {
     }
     return name[0].toUpperCase();
   };
+  const avatarUrl = user?.photo ? normalizeImageUrl(user.photo).url : undefined;
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScreenHeader title="Profile" subtitle="Your collector account" />
+    <ScreenContainer
+      backgroundColor={theme.colors.canvas.secondary}
+      contentContainerStyle={{ paddingHorizontal: 0 }}
+    >
+      <ScreenHeader
+        title="Profile"
+        variant="citizen"
+        showBell
+        backgroundColor={theme.colors.canvas.secondary}
+      />
 
       <ScrollView
-        style={styles.content}
-        contentContainerStyle={styles.contentContainer}
+        contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.avatarContainer}>
-          <View style={styles.avatar}>
-            {user?.photo ? (
-              <Image
-                source={{ uri: user.photo }}
-                style={styles.avatarImage}
-                contentFit="cover"
-              />
-            ) : (
-              <Text style={styles.avatarText}>{getInitials(user?.name)}</Text>
-            )}
-          </View>
-          <Text style={styles.name}>{user?.name || 'Collector'}</Text>
-
-          <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>Collector</Text>
-          </View>
-        </View>
-
-        <View style={styles.infoSection}>
-          {user?.phone && (
-            <View style={styles.infoRow}>
-              <MaterialIcons name="phone" size={20} color={theme.colors.text.tertiary} />
-              <Text style={styles.infoText}>{user.phone}</Text>
+        <Card variant="bordered" padding="md" style={styles.profileCard}>
+          <View style={styles.profileSummary}>
+            <View style={styles.avatar}>
+              {avatarUrl && !avatarFailed ? (
+                <Image
+                  source={{ uri: avatarUrl }}
+                  style={styles.avatarImage}
+                  contentFit="cover"
+                  onError={() => setAvatarFailed(true)}
+                />
+              ) : (
+                <Text style={styles.avatarText}>{getInitials(user?.name)}</Text>
+              )}
             </View>
-          )}
-
-          {user?.email && (
-            <View style={styles.infoRow}>
-              <MaterialIcons name="email" size={20} color={theme.colors.text.tertiary} />
-              <Text style={styles.infoText}>{user.email}</Text>
+            <View style={styles.profileInfo}>
+              <Text style={styles.name} numberOfLines={1}>{user?.name || 'Collector'}</Text>
+              {user?.email ? <Text style={styles.infoText} numberOfLines={1}>{user.email}</Text> : null}
+              {user?.phone ? <Text style={styles.infoText} numberOfLines={1}>{user.phone}</Text> : null}
+              <Text style={styles.roleText}>Collector account</Text>
             </View>
-          )}
-        </View>
+          </View>
+        </Card>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Account Settings</Text>
-
-          <TouchableOpacity style={styles.settingRow}>
-            <MaterialIcons name="security" size={20} color={theme.colors.text.tertiary} />
-            <Text style={styles.settingText}>Change PIN / Password</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.settingRow}>
-            <MaterialIcons name="description" size={20} color={theme.colors.text.tertiary} />
-            <Text style={styles.settingText}>Terms & Privacy</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.settingRow}>
-            <MaterialIcons name="help-outline" size={20} color={theme.colors.text.tertiary} />
-            <Text style={styles.settingText}>Help & Support</Text>
-          </TouchableOpacity>
+          <Text style={styles.sectionTitle}>Account</Text>
+          <View style={styles.menuCard}>
+            <SettingRow
+              icon="account-edit-outline"
+              title="Edit profile"
+              subtitle="Name and phone"
+              onPress={() => setEditVisible(true)}
+            />
+            <SettingRow
+              icon="bell-outline"
+              title="Notifications"
+              subtitle="Pickup updates and alerts"
+              onPress={() => router.push('/notifications')}
+              last
+            />
+          </View>
         </View>
 
-        <View style={styles.logoutSection}>
-          <Button
-            title="Log Out"
-            variant="secondary"
-            size="md"
-            onPress={logout}
-            icon={<MaterialIcons name="logout" size={20} color={theme.colors.error[500]} />}
-            iconPosition="left"
-            style={{ width: '100%' }}
-          />
-        </View>
+        <Pressable
+          onPress={logout}
+          style={styles.logoutButton}
+          accessibilityRole="button"
+        >
+          <MaterialCommunityIcons name="logout" size={20} color={theme.colors.error} />
+          <Text style={styles.logoutText}>Log out</Text>
+        </Pressable>
       </ScrollView>
-    </SafeAreaView>
+      <EditProfileModal
+        visible={editVisible}
+        onClose={() => setEditVisible(false)}
+      />
+    </ScreenContainer>
+  );
+}
+
+function SettingRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  last = false,
+}: {
+  icon: keyof typeof MaterialCommunityIcons.glyphMap;
+  title: string;
+  subtitle: string;
+  onPress: () => void;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.settingRow, !last && styles.settingRowBorder]}
+      accessibilityRole="button"
+    >
+      <View style={styles.settingIcon}>
+        <MaterialCommunityIcons name={icon} size={20} color={theme.colors.primary} />
+      </View>
+      <View style={styles.settingCopy}>
+        <Text style={styles.settingTitle}>{title}</Text>
+        <Text style={styles.settingSubtitle}>{subtitle}</Text>
+      </View>
+      <MaterialCommunityIcons name="chevron-right" size={22} color={theme.colors.text.tertiary} />
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.colors.canvas.secondary,
+  scrollContent: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingTop: theme.spacing.md,
+    paddingBottom: theme.layout.tabBarBottom,
   },
-  content: {
-    flex: 1,
+  profileCard: {
+    marginBottom: theme.spacing.xl,
   },
-  contentContainer: {
-    paddingBottom: 24,
-  },
-  avatarContainer: {
-    alignItems: 'center',
-    paddingVertical: theme.spacing['2xl'],
-    paddingHorizontal: theme.spacing.xl,
-  },
-  avatar: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: theme.colors.emerald[100],
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: theme.spacing.lg,
-  },
-  avatarImage: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-  },
-  avatarText: {
-    fontSize: 32,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.emerald[700],
-  },
-  name: {
-    fontSize: theme.typography.fontSize['2xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    marginBottom: theme.spacing.xs,
-  },
-  infoSection: {
-    paddingHorizontal: theme.spacing.xl,
-  },
-  roleBadge: {
-    backgroundColor: theme.colors.emerald[50],
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radius.full,
-    marginTop: theme.spacing.md,
-  },
-  roleText: {
-    color: theme.colors.emerald[500],
-    fontSize: theme.typography.fontSize.sm.size,
-    fontFamily: theme.typography.fontFamily.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
-  infoRow: {
+  profileSummary: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.md,
-    paddingHorizontal: theme.spacing.xl,
-    paddingVertical: theme.spacing.md,
   },
-  infoText: {
-    fontSize: theme.typography.fontSize.base.size,
+  profileInfo: {
+    flex: 1,
+  },
+  avatar: {
+    width: 72,
+    height: 72,
+    borderRadius: theme.radius.full,
+    backgroundColor: theme.colors.emerald[50],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  avatarText: {
+    fontSize: theme.typography.fontSize['2xl'].size,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.emerald[800],
+  },
+  name: {
+    fontSize: theme.typography.fontSize.lg.size,
     fontFamily: theme.typography.fontFamily.medium,
     color: theme.colors.text.primary,
+    marginBottom: theme.spacing.xs,
+  },
+  roleBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: theme.colors.emerald[50],
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.xs,
+    borderRadius: theme.radius.full,
+    marginTop: theme.spacing.sm,
+  },
+  roleText: {
+    color: theme.colors.emerald[700],
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.medium,
+    marginTop: theme.spacing.sm,
+  },
+  infoText: {
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.text.tertiary,
+    marginTop: theme.spacing.xs,
   },
   section: {
-    paddingHorizontal: theme.spacing.xl,
-    marginTop: theme.spacing.xl,
+    marginBottom: theme.spacing.xl,
   },
   sectionTitle: {
-    fontSize: theme.typography.fontSize.lg.size,
-    fontFamily: theme.typography.fontFamily.semiBold,
+    marginBottom: theme.spacing.sm,
     color: theme.colors.text.primary,
-    marginBottom: theme.spacing.md,
+    fontSize: theme.typography.fontSize.xl.size,
+    fontFamily: theme.typography.fontFamily.medium,
+  },
+  menuCard: {
+    overflow: 'hidden',
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.lg,
   },
   settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.md,
-    paddingVertical: theme.spacing.md,
+    minHeight: 76,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+  },
+  settingRowBorder: {
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border.light,
   },
-  settingText: {
-    fontSize: theme.typography.fontSize.base.size,
+  settingIcon: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.emerald[50],
+  },
+  settingCopy: {
+    flex: 1,
+  },
+  settingTitle: {
+    fontSize: theme.typography.fontSize.lg.size,
     fontFamily: theme.typography.fontFamily.medium,
     color: theme.colors.text.primary,
   },
-  logoutSection: {
-    paddingHorizontal: theme.spacing.xl,
-    paddingTop: theme.spacing['2xl'],
-    paddingBottom: theme.spacing.xl,
+  settingSubtitle: {
+    marginTop: theme.spacing.xs,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.regular,
+    color: theme.colors.text.tertiary,
+  },
+  logoutButton: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.lg,
+  },
+  logoutText: {
+    fontSize: theme.typography.fontSize.lg.size,
+    fontFamily: theme.typography.fontFamily.medium,
+    color: theme.colors.error,
   },
 });
