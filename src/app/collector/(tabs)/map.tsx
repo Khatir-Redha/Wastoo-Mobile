@@ -47,8 +47,7 @@ import { useMapTilerStyle } from "../../../hooks/useMapTilerStyle";
 import { theme } from "../../../theme/tokens";
 import { getCategoryColor, getCategoryIcon, getCategoryName } from "../../../utils/category-utils";
 import { getPostQuantities } from "../../../utils/post-quantities";
-import NotificationBell from "../../../components/NotificationBell";
-import { LoadingScreen } from "../../../components/ui/LoadingScreen";
+import { ScreenContainer, ScreenHeader } from "../../../components/ui";
 
 interface ActiveRoute {
   route: RouteResult;
@@ -80,6 +79,7 @@ export default function CollectorMapScreen() {
   const router = useRouter();
   const cameraRef = useRef<CameraRef>(null);
   const markerPressedRef = useRef(false);
+  const hasCenteredOnLocationRef = useRef(false);
 
   const { location, issue: locationIssue, isLoading: isLocating, requestLocation } =
     useDeviceLocation();
@@ -150,15 +150,6 @@ export default function CollectorMapScreen() {
   };
 
   useEffect(() => {
-    if (!mapReady || !location) return;
-    cameraRef.current?.flyTo({
-      center: [location.coords.longitude, location.coords.latitude],
-      zoom: 14.5,
-      duration: 700,
-    });
-  }, [location, mapReady]);
-
-  useEffect(() => {
     if (!location) {
       setMapPosts([]);
       setMapCenters([]);
@@ -217,6 +208,17 @@ export default function CollectorMapScreen() {
       isMounted = false;
     };
   }, [location, radius, category]);
+
+  useEffect(() => {
+    if (!location || !mapReady || hasCenteredOnLocationRef.current) return;
+
+    hasCenteredOnLocationRef.current = true;
+    cameraRef.current?.flyTo({
+      center: [location.coords.longitude, location.coords.latitude],
+      zoom: 14.5,
+      duration: 500,
+    });
+  }, [location, mapReady]);
 
   const handleGetDirections = async (
     target: { latitude: number; longitude: number; name?: string; title?: string }
@@ -319,17 +321,24 @@ export default function CollectorMapScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      {locationIssue && (
-        <View style={[styles.permissionBanner, { top: insets.top }]}>
+    <ScreenContainer
+      backgroundColor={theme.colors.background}
+      contentContainerStyle={{ paddingHorizontal: 0 }}
+    >
+      {(locationIssue || (isLocating && !location)) && (
+        <View style={[styles.permissionBanner, { top: 176 }]}>
           <MaterialCommunityIcons
             name="map-marker-alert-outline"
             size={20}
-            color="#9B5B12"
+            color={theme.colors.primary}
           />
           <View style={styles.permissionContent}>
             <Text style={styles.permissionText}>
-              {getLocationIssueMessage(locationIssue, Boolean(location))}
+              {isLocating && !location
+                ? "Finding your location. You can browse the map in the meantime."
+                : locationIssue
+                  ? getLocationIssueMessage(locationIssue, Boolean(location))
+                  : "Device location is unavailable. The map is still available."}
             </Text>
             {locationIssue === "permission-blocked" && (
               <TouchableOpacity
@@ -339,7 +348,7 @@ export default function CollectorMapScreen() {
                 <Text style={styles.settingsText}>Settings</Text>
               </TouchableOpacity>
             )}
-            {!locationIssue && (
+            {locationIssue && locationIssue !== "permission-blocked" && (
               <TouchableOpacity
                 style={styles.retryButton}
                 onPress={() => void requestLocation()}
@@ -356,7 +365,7 @@ export default function CollectorMapScreen() {
         </View>
       )}
 
-      {!locationIssue && !isLocating && location && (
+      {(
         <>
           {mapStyle ? (
             <Map
@@ -365,7 +374,7 @@ export default function CollectorMapScreen() {
               attribution
               logo={false}
               compass
-              compassPosition={{ top: insets.top + 158, right: 16 }}
+              compassPosition={{ top: 158, right: 16 }}
               onDidFinishLoadingMap={() => setMapReady(true)}
               onDidFailLoadingMap={() => {
                 console.warn("MapTiler map style failed to load.");
@@ -383,10 +392,10 @@ export default function CollectorMapScreen() {
                 ref={cameraRef}
                 initialViewState={{
                   center: [
-                    ALGERIA_OVERVIEW.center.longitude,
-                    ALGERIA_OVERVIEW.center.latitude,
+                    location?.coords.longitude ?? ALGERIA_OVERVIEW.center.longitude,
+                    location?.coords.latitude ?? ALGERIA_OVERVIEW.center.latitude,
                   ],
-                  zoom: ALGERIA_OVERVIEW.zoom,
+                  zoom: location ? 14.5 : ALGERIA_OVERVIEW.zoom,
                 }}
                 maxZoom={19}
               />
@@ -461,26 +470,27 @@ export default function CollectorMapScreen() {
           {/* Top overlay - Header */}
           <View
             pointerEvents="box-none"
-            style={[styles.topOverlay, { top: insets.top + 6 }]}
+            style={[styles.headerOverlay, { top: 6 }]}
           >
-            <View style={styles.headingRow}>
-              <View style={styles.headingCopy}>
-                <Text style={styles.headingTitle}>Find nearby posts</Text>
-                <Text style={styles.headingSubtitle} numberOfLines={1}>
-                  {isLocating
-                    ? "Finding your location…"
-                    : locationIssue
-                      ? "Location needs attention"
-                      : location
-                        ? `${visiblePosts.length + visibleCenters.length} places around you`
-                        : "Discover waste to collect nearby"}
-                </Text>
-              </View>
-              <View style={styles.headerAction}>
-                <NotificationBell />
-              </View>
-            </View>
+            <ScreenHeader
+              title="Find nearby posts"
+              subtitle={isLocating
+                ? "Finding your location…"
+                : locationIssue
+                  ? "Location needs attention"
+                  : location
+                    ? `${visiblePosts.length + visibleCenters.length} places around you`
+                    : "Browse nearby collection areas"}
+              variant="citizen"
+              showBell
+              backgroundColor={theme.colors.background}
+            />
+          </View>
 
+          <View
+            pointerEvents="box-none"
+            style={[styles.searchBarOverlay, { top: 70 }]}
+          >
             <View style={styles.searchBar}>
               <MaterialCommunityIcons
                 name="magnify"
@@ -536,7 +546,7 @@ export default function CollectorMapScreen() {
           {/* Category chips */}
           <View
             pointerEvents="box-none"
-            style={[styles.chipsWrapper, { top: insets.top + 106 }]}
+            style={[styles.chipsWrapper, { top: 126 }]}
           >
             <ScrollView
               horizontal
@@ -557,13 +567,13 @@ export default function CollectorMapScreen() {
                     onPress={() => setCategory(item)}
                     style={[
                       styles.chip,
-                      selected && { backgroundColor: color },
+                      selected && styles.selectedChip,
                     ]}
                   >
                     <MaterialCommunityIcons
                       name={getCategoryIcon(item as WasteCategory) as any}
                       size={16}
-                      color={selected ? "#FFFFFF" : color}
+                      color={selected ? theme.colors.text.inverse : color}
                     />
                     <Text
                       style={[
@@ -579,32 +589,6 @@ export default function CollectorMapScreen() {
             </ScrollView>
           </View>
         </>
-      )}
-
-      {/* Permission denied state */}
-      {locationIssue === "permission-blocked" && !location && (
-        <View style={styles.permissionDenied}>
-          <MaterialCommunityIcons
-            name="map-marker-question-outline"
-            size={64}
-            color={theme.colors.text.tertiary}
-          />
-          <Text style={styles.permissionDeniedTitle}>Location Permission Needed</Text>
-          <Text style={styles.permissionDeniedDesc}>
-            Enable location access to see posts near you.
-          </Text>
-          <TouchableOpacity
-            onPress={() => openAppSettings()}
-            style={styles.settingsPrimaryButton}
-          >
-            <Text style={styles.settingsPrimaryText}>Open Settings</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* Loading state while location loads */}
-      {!location && !locationIssue && (
-        <LoadingScreen message="Finding your location…" />
       )}
 
       {/* No results */}
@@ -648,11 +632,7 @@ export default function CollectorMapScreen() {
         radius={radius}
         loadingPosts={loading}
         onRadiusChange={setRadius}
-        style={hasSelectedPlace ? {
-          top: insets.top + (locationIssue ? 290 : 205),
-        } : {
-          bottom: activeRoute ? 184 : 12,
-        }}
+        style={{ top: locationIssue ? 300 : 190 }}
       />
 
       {/* Recenter button */}
@@ -661,7 +641,7 @@ export default function CollectorMapScreen() {
           pointerEvents="box-none"
           style={[
             styles.floatingControlsRight,
-            { top: insets.top + (locationIssue ? 260 : 205) },
+            { top: locationIssue ? 260 : 190 },
           ]}
         >
           <TouchableOpacity
@@ -687,16 +667,17 @@ export default function CollectorMapScreen() {
 
       {/* Search results */}
       {searchText.trim().length > 0 &&
+        location &&
         visiblePosts.length + visibleCenters.length === 0 && (
           <View
             style={[
               styles.noResults,
-              { top: insets.top + 153 },
+              { top: 153 },
             ]}
             pointerEvents="none"
           >
             <Text style={styles.noResultsText}>
-              No posts or centers match "{searchText.trim()}".
+              No posts or centers match &quot;{searchText.trim()}&quot;.
             </Text>
           </View>
         )}
@@ -761,14 +742,14 @@ export default function CollectorMapScreen() {
                     onPress={() => setCategory(item)}
                     style={[
                       styles.filterOption,
-                      selected && { backgroundColor: color },
+                      selected && styles.filterOptionSelected,
                     ]}
                   >
                     <View style={styles.filterOptionLeft}>
                       <MaterialCommunityIcons
                         name={getCategoryIcon(item as WasteCategory) as any}
                         size={20}
-                        color={selected ? "#FFFFFF" : color}
+                        color={selected ? theme.colors.text.inverse : color}
                       />
                       <Text
                         style={[
@@ -818,7 +799,7 @@ export default function CollectorMapScreen() {
             longitude: selectedPost.longitude,
           })}
           onDismiss={() => setSelectedPost(null)}
-          bottomOffset={12}
+          bottomOffset={theme.layout.tabBarBottom + 12}
           onViewDetails={(postId) =>
             router.push(`/collector/post/${postId}`)
           }
@@ -838,7 +819,7 @@ export default function CollectorMapScreen() {
           center={selectedCenter}
           distanceText={getDistanceText(selectedCenter)}
           onDismiss={() => setSelectedCenter(null)}
-          bottomOffset={12}
+          bottomOffset={theme.layout.tabBarBottom + 12}
           onGetDirections={() => handleGetDirections(selectedCenter)}
           isLoadingRoute={calculatingRoute}
         />
@@ -852,81 +833,49 @@ export default function CollectorMapScreen() {
           destinationCoordinate={activeRoute.destinationCoordinate}
           onClose={handleClearRoute}
           loading={calculatingRoute}
+          bottomOffset={theme.layout.tabBarBottom + 8}
         />
       )}
-    </View>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.canvas.secondary,
+    backgroundColor: theme.colors.background,
   },
   map: {
     flex: 1,
   },
-  topOverlay: {
+  searchBarOverlay: {
     position: "absolute",
-    left: 16,
-    right: 16,
+    left: theme.layout.compactPadding,
+    right: theme.layout.compactPadding,
     zIndex: 12,
     elevation: 6,
   },
-  headingRow: {
-    minHeight: 40,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  headingCopy: {
-    flex: 1,
-  },
-  headingTitle: {
-    color: theme.colors.forest[500],
-    fontSize: 19,
-    lineHeight: 24,
-    fontFamily: theme.typography.fontFamily.bold,
-  },
-  headingSubtitle: {
-    marginTop: 1,
-    color: "#62746A",
-    fontSize: 11,
-    fontFamily: theme.typography.fontFamily.medium,
-  },
-  headerAction: {
-    width: 42,
-    height: 42,
-    marginLeft: 10,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#FFFFFF",
-    borderWidth: 1,
-    borderColor: "#E5ECE8",
-    ...theme.shadows.sm,
+  headerOverlay: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 12,
   },
   searchBar: {
     height: 48,
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 9,
-    paddingLeft: 14,
-    paddingRight: 5,
-    borderRadius: 15,
-    backgroundColor: "#FFFFFF",
+    marginTop: theme.spacing.sm,
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.canvas.primary,
     borderWidth: 1,
-    borderColor: "#E5ECE8",
-    shadowColor: "#172B2A",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
+    borderColor: theme.colors.border.default,
+    ...theme.shadows.sm,
   },
   searchInput: {
     flex: 1,
     height: "100%",
-    marginLeft: 9,
+    marginLeft: 8,
     paddingVertical: 0,
     color: theme.colors.forest[500],
     fontSize: theme.typography.fontSize.sm.size,
@@ -949,8 +898,8 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 12,
-    backgroundColor: "#F0F7F3",
+    borderRadius: theme.radius.sm,
+    backgroundColor: theme.colors.surfaceContainer,
   },
   controlPressed: {
     opacity: 0.78,
@@ -958,14 +907,14 @@ const styles = StyleSheet.create({
   },
   floatingControlsRight: {
     position: "absolute",
-    right: 16,
+    right: theme.layout.compactPadding,
     zIndex: 10,
     elevation: 4,
   },
   recenterButton: {
     width: 44,
     height: 44,
-    borderRadius: 14,
+    borderRadius: theme.radius.md,
     backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
@@ -1009,18 +958,22 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 10,
     padding: 12,
-    borderRadius: 14,
-    backgroundColor: "#FFF9EC",
+    borderRadius: theme.radius.lg,
+    backgroundColor: theme.colors.canvas.primary,
     borderWidth: 1,
-    borderColor: "#F2E3C4",
+    borderColor: theme.colors.border.default,
     zIndex: 20,
-    ...theme.shadows.md,
+    ...theme.shadows.sm,
   },
   permissionContent: {
     flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing.sm,
   },
   permissionText: {
-    color: "#9B5B12",
+    flex: 1,
+    color: theme.colors.text.secondary,
     fontSize: theme.typography.fontSize.sm.size,
     fontFamily: theme.typography.fontFamily.medium,
   },
@@ -1044,38 +997,6 @@ const styles = StyleSheet.create({
   retryText: {
     color: "#FFFFFF",
     fontSize: 12,
-    fontFamily: theme.typography.fontFamily.semiBold,
-  },
-  permissionDenied: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: theme.spacing.xl,
-    paddingBottom: 32,
-  },
-  permissionDeniedTitle: {
-    fontSize: theme.typography.fontSize['2xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    marginTop: theme.spacing.lg,
-  },
-  permissionDeniedDesc: {
-    fontSize: theme.typography.fontSize.base.size,
-    color: theme.colors.text.secondary,
-    marginTop: theme.spacing.sm,
-    textAlign: "center",
-    lineHeight: 20,
-  },
-  settingsPrimaryButton: {
-    marginTop: theme.spacing.xl,
-    paddingHorizontal: theme.spacing.xl * 2,
-    paddingVertical: theme.spacing.md,
-    backgroundColor: theme.colors.emerald[500],
-    borderRadius: theme.radius.md,
-  },
-  settingsPrimaryText: {
-    color: "#FFFFFF",
-    fontSize: theme.typography.fontSize.base.size,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   noResults: {
@@ -1126,21 +1047,26 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   chipsContainer: {
-    paddingHorizontal: 16,
-    gap: 7,
+    paddingHorizontal: theme.layout.compactPadding,
+    gap: theme.spacing.sm,
     alignItems: "center",
   },
   chip: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 36,
+    minHeight: 40,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.md,
-    gap: 5,
-    backgroundColor: "#FFFFFF",
+    gap: theme.spacing.sm,
+    backgroundColor: theme.colors.canvas.primary,
     borderWidth: 1,
     borderColor: theme.colors.border.default,
+    ...theme.shadows.sm,
+  },
+  selectedChip: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
   },
   chipText: {
     fontSize: theme.typography.fontSize.sm.size,
@@ -1148,7 +1074,7 @@ const styles = StyleSheet.create({
     color: theme.colors.text.primary,
   },
   selectedChipText: {
-    color: "#FFFFFF",
+    color: theme.colors.text.inverse,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   modalRoot: {
@@ -1161,11 +1087,11 @@ const styles = StyleSheet.create({
   },
   filterSheet: {
     maxHeight: "76%",
-    paddingHorizontal: 22,
-    paddingTop: 12,
+    paddingHorizontal: theme.layout.screenPadding,
+    paddingTop: theme.spacing.md,
     backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: theme.radius.xl,
+    borderTopRightRadius: theme.radius.xl,
     ...theme.shadows.xl,
   },
   sheetHandle: {
@@ -1174,13 +1100,13 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
     backgroundColor: "#D8E2DD",
-    marginBottom: 20,
+    marginBottom: theme.spacing.lg,
   },
   filterSheetHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 16,
+    marginBottom: theme.spacing.md,
   },
   filterSheetTitle: {
     color: theme.colors.forest[500],
@@ -1188,7 +1114,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.bold,
   },
   filterSheetSubtitle: {
-    marginTop: 3,
+    marginTop: theme.spacing.xs,
     color: theme.colors.text.tertiary,
     fontSize: theme.typography.fontSize.sm.size,
     fontFamily: theme.typography.fontFamily.regular,
@@ -1202,8 +1128,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   filterOptionsContent: {
-    gap: 8,
-    paddingBottom: 12,
+    gap: theme.spacing.sm,
+    paddingBottom: theme.spacing.md,
   },
   filterOption: {
     minHeight: 48,
@@ -1213,13 +1139,13 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     borderWidth: 1,
     borderColor: "#E8EEEB",
-    borderRadius: 12,
+    borderRadius: theme.radius.md,
     backgroundColor: "#FFFFFF",
   },
   filterOptionLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: theme.spacing.sm,
   },
   filterOptionText: {
     color: theme.colors.text.secondary,
@@ -1227,12 +1153,16 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily.medium,
   },
   filterOptionTextSelected: {
-    color: "#FFFFFF",
+    color: theme.colors.text.inverse,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
+  filterOptionSelected: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
   selectedLabel: {
-    color: theme.colors.emerald[700],
-    fontSize: 10,
+    color: theme.colors.text.inverse,
+    fontSize: theme.typography.fontSize.xs.size,
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   filterActions: {

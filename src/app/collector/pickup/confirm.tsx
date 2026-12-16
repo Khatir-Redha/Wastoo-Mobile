@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, ActivityIndicator,
-  Alert, KeyboardAvoidingView, Platform, ScrollView, SafeAreaView,
-  StyleSheet
+  View,
+  Text,
+  TouchableOpacity,
+  ActivityIndicator,
+  StyleSheet,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import PickupService from '../../../../services/pickup.service';
-import ScreenHeader from '../../../components/collector/ScreenHeader';
+import { Input, ScreenContainer, ScreenHeader, ListContainer, Toast } from '../../../components/ui';
 import { theme } from '../../../theme/tokens';
-import Toast from '../../../components/ui/Toast';
 
 export default function PickupConfirmScreen() {
   const router = useRouter();
@@ -18,6 +19,8 @@ export default function PickupConfirmScreen() {
   const [weight, setWeight] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [weightError, setWeightError] = useState('');
+  const [confirmationError, setConfirmationError] = useState('');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -28,23 +31,23 @@ export default function PickupConfirmScreen() {
   const handleReport = async () => {
     const weightNum = parseFloat(weight);
 
-    if (!weight.trim() || isNaN(weightNum) || weightNum < 0) {
-      Alert.alert('Invalid Weight', 'Please enter a valid collected weight (0 or greater).');
+    if (!weight.trim() || isNaN(weightNum) || weightNum <= 0) {
+      setWeightError('Enter a collected weight greater than 0 kg');
+      setConfirmationError('');
       return;
     }
     if (!confirmed) {
-      Alert.alert('Confirmation Required', 'Please check the confirmation box to proceed.');
+      setConfirmationError('Confirm that the quantity is accurate');
+      setWeightError('');
       return;
     }
 
+    setWeightError('');
+    setConfirmationError('');
     setLoading(true);
     try {
-      // Report collected quantity - moves to COLLECTED_PENDING_VERIFICATION
-      await PickupService.reportCollection(Number(id), weightNum);
-
-      showToast('Collection reported, awaiting verification');
-
-      // Navigate back to pickups list
+      await PickupService.validateCompletedPickup(Number(id), weightNum);
+      showToast('Collection validated successfully');
       setTimeout(() => router.replace('/collector' as any), 1500);
     } catch (err: any) {
       const msg = err?.response?.data?.message || err.message || 'Failed to report collection';
@@ -55,44 +58,39 @@ export default function PickupConfirmScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <ScreenHeader title="Report Collected Quantity" showBell={true} />
-
-      <ScrollView
-        style={styles.content}
-        contentContainerStyle={styles.contentContainer}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Icon + intro */}
+    <ScreenContainer
+      backgroundColor={theme.colors.canvas.secondary}
+      contentContainerStyle={{ paddingHorizontal: 0 }}
+    >
+      <ScreenHeader
+        title="Report quantity"
+        showBack={true}
+        showBell={true}
+        backgroundColor={theme.colors.canvas.secondary}
+      />
+      <ListContainer contentContainerStyle={styles.listContent}>
         <View style={styles.introSection}>
-          <View style={styles.introIcon}>
-            <Feather name="check-square" size={36} color={theme.colors.warning[500]} />
-          </View>
-          <Text style={styles.introTitle}>Report Collected Quantity</Text>
+          <Text style={styles.introTitle}>Collection confirmation</Text>
           <Text style={styles.introDesc}>
-            Enter the actual weight of waste collected. This will be sent to the supplier for verification.
+            Enter the measured quantity and confirm the collection is ready for verification.
           </Text>
         </View>
-
-        {/* Weight input */}
-        <Text style={styles.inputLabel}>
-          Collected Weight (kg) <Text style={styles.requiredMarker}>*</Text>
-        </Text>
-        <View style={styles.weightInputContainer}>
-          <Feather name="layers" size={20} color={theme.colors.warning[500]} />
-          <TextInput
-            style={styles.weightInput}
-            placeholder="0.0"
-            placeholderTextColor={theme.colors.text.tertiary}
-            keyboardType="decimal-pad"
-            value={weight}
-            onChangeText={setWeight}
-          />
-          <Text style={styles.unitText}>kg</Text>
-        </View>
-
-        {/* Confirmation checkbox */}
+        <Input
+          label="Collected weight (kg)"
+          icon="layers"
+          size="md"
+          value={weight}
+          onChangeText={(value) => {
+            setWeight(value);
+            if (weightError) setWeightError('');
+          }}
+          placeholder="0.0"
+          keyboardType="decimal-pad"
+          error={weightError}
+          containerStyle={styles.weightInput}
+          accessibilityLabel="Collected weight in kilograms"
+          accessibilityHint="Enter a quantity greater than zero"
+        />
         <TouchableOpacity
           activeOpacity={0.8}
           onPress={() => setConfirmed(!confirmed)}
@@ -114,17 +112,14 @@ export default function PickupConfirmScreen() {
             I confirm the waste has been collected and the weight entered is accurate.
           </Text>
         </TouchableOpacity>
-
-        {/* Disclaimer */}
+        {confirmationError ? <Text style={styles.fieldError}>{confirmationError}</Text> : null}
         <View style={styles.disclaimer}>
-          <Feather name="alert-triangle" size={18} color={theme.colors.warning[500]} />
+          <Feather name="alert-triangle" size={18} color={theme.colors.status.pending.text} />
           <Text style={styles.disclaimerText}>
-            The supplier will verify this quantity. If they reject it, you'll need to re-collect.
+            The supplier will verify this quantity. If they reject it, you will need to re-collect.
           </Text>
         </View>
-      </ScrollView>
-
-      {/* Footer button */}
+      </ListContainer>
       <View style={styles.buttonSection}>
         <TouchableOpacity
           activeOpacity={0.85}
@@ -132,101 +127,47 @@ export default function PickupConfirmScreen() {
           disabled={loading}
           style={[
             styles.completeButton,
-            loading && styles.completeButtonLoading,
-            {
-              shadowColor: theme.colors.warning[500],
-              shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: 0.3,
-              shadowRadius: 8,
-              elevation: 4,
-            }
+            loading && styles.completeButtonLoading
           ]}
         >
           {loading
             ? <ActivityIndicator color="white" />
             : <>
                 <Feather name="send" size={20} color="white" />
-                <Text style={styles.completeButtonText}>Report & Send for Verification</Text>
+                <Text style={styles.completeButtonText}>Send for verification</Text>
               </>
           }
         </TouchableOpacity>
       </View>
-
       {toast && <Toast visible={true} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.colors.canvas.secondary,
-  },
-  content: {
-    flex: 1,
-  },
-  contentContainer: {
-    padding: 16,
-    paddingBottom: 40,
-  },
   introSection: {
-    alignItems: 'center',
-    marginBottom: theme.spacing['2xl'],
-  },
-  introIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#FFF4E6',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: theme.spacing.lg,
+    marginBottom: theme.spacing.xl,
   },
   introTitle: {
-    fontSize: theme.typography.fontSize['2xl'].size,
-    fontFamily: theme.typography.fontFamily.bold,
+    fontSize: theme.typography.fontSize.xl.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
     color: theme.colors.text.primary,
   },
   introDesc: {
     fontSize: theme.typography.fontSize.base.size,
     color: theme.colors.text.secondary,
-    textAlign: 'center',
     marginTop: theme.spacing.md,
     lineHeight: 20,
   },
-  inputLabel: {
-    fontSize: theme.typography.fontSize.base.size,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text.primary,
+  weightInput: {
     marginBottom: theme.spacing.md,
   },
-  requiredMarker: {
-    color: theme.colors.error[500],
-  },
-  weightInputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.canvas.secondary,
-    borderWidth: 1,
-    borderColor: theme.colors.border.default,
-    borderRadius: theme.radius.xl,
-    paddingHorizontal: theme.spacing.md,
-    height: 56,
-    marginBottom: theme.spacing.xl,
-  },
-  weightInput: {
-    flex: 1,
-    fontSize: 22,
-    fontFamily: theme.typography.fontFamily.bold,
-    color: theme.colors.text.primary,
-    paddingVertical: 0,
-    marginLeft: theme.spacing.sm,
-  },
-  unitText: {
-    fontSize: 18,
-    fontFamily: theme.typography.fontFamily.semiBold,
-    color: theme.colors.text.secondary,
-    marginRight: theme.spacing.sm,
+  fieldError: {
+    color: theme.colors.error,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.medium,
+    marginTop: -theme.spacing.md,
+    marginBottom: theme.spacing.md,
   },
   checkboxContainer: {
     flexDirection: 'row',
@@ -239,8 +180,8 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.xl,
   },
   checkboxConfirmed: {
-    backgroundColor: '#FFF4E6',
-    borderColor: '#F59E0B',
+    backgroundColor: theme.colors.emerald[50],
+    borderColor: theme.colors.emerald[200],
   },
   checkbox: {
     width: 24,
@@ -250,13 +191,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 0.5,
-    marginRight: theme.spacing.md,
+    marginRight: theme.spacing.sm,
     borderColor: theme.colors.border.default,
     backgroundColor: theme.colors.canvas.primary,
   },
   checkboxChecked: {
-    backgroundColor: '#F59E0B',
-    borderColor: '#F59E0B',
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
   },
   checkboxLabel: {
     flex: 1,
@@ -266,42 +207,46 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   checkboxLabelConfirmed: {
-    color: '#E67E22',
+    color: theme.colors.emerald[800],
     fontFamily: theme.typography.fontFamily.semiBold,
   },
   disclaimer: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: '#FFF8E1',
+    backgroundColor: theme.colors.status.pending.bg,
     borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: theme.radius.xl,
+    borderColor: theme.colors.status.pending.bg,
+    borderRadius: theme.radius.lg,
     padding: theme.spacing.md,
     marginBottom: theme.spacing['2xl'],
-    gap: 10,
+    gap: theme.spacing.sm,
   },
   disclaimerText: {
     flex: 1,
     fontSize: theme.typography.fontSize.sm.size,
     fontFamily: theme.typography.fontFamily.regular,
-    color: '#92400E',
+    color: theme.colors.status.pending.text,
     lineHeight: 20,
   },
   buttonSection: {
-    padding: theme.spacing.xl,
-    paddingBottom: 24,
+    padding: theme.spacing.md,
+    paddingBottom: theme.spacing.md,
     backgroundColor: theme.colors.canvas.primary,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border.default,
   },
+  listContent: {
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingBottom: theme.layout.tabBarBottom,
+  },
   completeButton: {
-    height: 56,
-    backgroundColor: '#F59E0B',
+    height: 48,
+    backgroundColor: theme.colors.primary,
     borderRadius: theme.radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: theme.spacing.sm,
   },
   completeButtonLoading: {
     backgroundColor: theme.colors.text.tertiary,

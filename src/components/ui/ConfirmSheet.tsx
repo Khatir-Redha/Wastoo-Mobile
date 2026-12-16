@@ -7,7 +7,6 @@ import {
   Animated,
   BackHandler,
   Platform,
-  SafeAreaView,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { theme } from '../../theme/tokens';

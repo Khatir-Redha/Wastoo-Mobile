@@ -66,11 +66,11 @@ export const usePickups = () => {
     }
   };
 
-  const assignCollector = async (id: number) => {
+  const assignCollector = async (id: number, weight?: number) => {
     setLoading(true);
     setError(null);
     try {
-      const updatedPickup = await PickupService.assignCollector(id);
+      const updatedPickup = await PickupService.assignCollector(id, weight);
       setPickups((prev) => prev.map((p) => (p.id === id ? updatedPickup : p)));
       return updatedPickup;
     } catch (err: any) {

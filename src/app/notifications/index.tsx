@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  View, 
-  Text, 
-  FlatList, 
-  TouchableOpacity, 
-  ActivityIndicator, 
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
   RefreshControl,
-  SafeAreaView,
-  Platform
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -15,6 +14,8 @@ import { Swipeable } from 'react-native-gesture-handler';
 import { isAxiosError } from 'axios';
 import { useAuth } from '../../../context/AuthProvider';
 import api from '../../../lib/api';
+import { ScreenContainer, ScreenHeader } from '../../components/ui';
+import { theme } from '../../theme/tokens';
 
 type NotificationItem = {
   id: number;
@@ -46,17 +47,51 @@ const isNotificationItem = (value: unknown): value is NotificationItem => {
   );
 };
 
-// Map of notification types to icons and colors
-const TYPE_MAPPING: Record<string, { icon: any, color: string, bg: string }> = {
-  PICKUP: { icon: 'truck', color: '#2ECC71', bg: '#E8F8EE' },
-  WALLET: { icon: 'dollar-sign', color: '#F1C40F', bg: '#FEF9E7' },
-  BADGE: { icon: 'award', color: '#9B59B6', bg: '#F5EEF8' },
-  CHALLENGE: { icon: 'target', color: '#E67E22', bg: '#FDF2E9' },
-  MARKETPLACE: { icon: 'shopping-bag', color: '#3498DB', bg: '#EBF5FB' },
-  CHARITY: { icon: 'heart', color: '#E74C3C', bg: '#FDEDEC' },
-  SYSTEM: { icon: 'info', color: '#34495E', bg: '#EAECEE' },
-  ADMIN: { icon: 'shield', color: '#E74C3C', bg: '#FDEDEC' },
-  BADGE_AWARDED: { icon: 'award', color: '#9B59B6', bg: '#F5EEF8' },
+const TYPE_MAPPING: Record<string, { icon: keyof typeof Feather.glyphMap }> = {
+  PICKUP: { icon: 'truck' },
+  WALLET: { icon: 'dollar-sign' },
+  BADGE: { icon: 'award' },
+  CHALLENGE: { icon: 'target' },
+  MARKETPLACE: { icon: 'shopping-bag' },
+  CHARITY: { icon: 'heart' },
+  SYSTEM: { icon: 'info' },
+  ADMIN: { icon: 'shield' },
+  BADGE_AWARDED: { icon: 'award' },
+};
+
+type NotificationFilter =
+  | 'ALL'
+  | 'SYSTEM'
+  | 'PICKUP'
+  | 'WALLET'
+  | 'BADGE_AWARDED'
+  | 'CHALLENGE'
+  | 'MARKETPLACE'
+  | 'CHARITY'
+  | 'ADMIN';
+
+const NOTIFICATION_FILTERS: NotificationFilter[] = [
+  'ALL',
+  'SYSTEM',
+  'PICKUP',
+  'WALLET',
+  'BADGE_AWARDED',
+  'CHALLENGE',
+  'MARKETPLACE',
+  'CHARITY',
+  'ADMIN',
+];
+
+const FILTER_LABELS: Record<NotificationFilter, string> = {
+  ALL: 'All',
+  SYSTEM: 'System',
+  PICKUP: 'Pickup',
+  WALLET: 'Wallet',
+  BADGE_AWARDED: 'Badges',
+  CHALLENGE: 'Challenges',
+  MARKETPLACE: 'Marketplace',
+  CHARITY: 'Charity',
+  ADMIN: 'Admin',
 };
 
 const getRelativeTime = (dateString: string) => {
@@ -82,7 +117,7 @@ export default function NotificationCenterScreen() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeFilter, setActiveFilter] = useState('ALL');
+  const [activeFilter, setActiveFilter] = useState<NotificationFilter>('ALL');
   const [fetchError, setFetchError] = useState<string | null>(null);
   
   // Note: Backend currently returns a hardcoded `take: 10` and doesn't accept pagination params.
@@ -334,164 +369,356 @@ export default function NotificationCenterScreen() {
 
   const renderRightActions = (id: number) => {
     return (
-      <TouchableOpacity
+      <Pressable
         onPress={() => handleDelete(id)}
-        className="bg-red-500 w-[80px] h-full items-center justify-center rounded-r-xl"
+        accessibilityRole="button"
+        accessibilityLabel="Delete notification"
+        style={styles.deleteAction}
       >
-        <Feather name="trash-2" size={24} color="white" />
-      </TouchableOpacity>
+        <Feather name="trash-2" size={20} color={theme.colors.text.inverse} />
+      </Pressable>
     );
   };
 
   const renderNotificationItem = ({ item }: { item: NotificationItem }) => {
-    const isSystem = item.type === 'SYSTEM';
-    const config = TYPE_MAPPING[item.type] || { icon: 'bell', color: '#6B7280', bg: '#F3F4F6' };
+    const config = TYPE_MAPPING[item.type] || { icon: 'bell' };
     
     return (
       <Swipeable renderRightActions={() => renderRightActions(item.id)}>
-        <TouchableOpacity 
-          activeOpacity={0.8}
+        <Pressable
           onPress={() => handleNotificationPress(item)}
-          className={`flex-row p-4 mb-3 rounded-xl border ${
-            item.read ? 'bg-white border-[#F3F4F6]' : 'bg-[#F9FAFB] border-[#E5E7EB]'
-          } ${isSystem && !item.read ? 'border-[#34495E] border-l-4' : ''}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.title}. ${item.body}. ${getRelativeTime(item.created_at)}`}
+          accessibilityHint={!item.read ? 'Opens this unread notification and marks it as read' : undefined}
+          android_ripple={{ color: theme.colors.surfaceContainerLow }}
+          style={styles.notificationCard}
         >
-          {/* Icon */}
-          <View 
-            className="w-12 h-12 rounded-full items-center justify-center mr-4"
-            style={{ backgroundColor: config.bg }}
-          >
-            <Feather name={config.icon} size={24} color={config.color} />
-          </View>
-          
-          {/* Content */}
-          <View className="flex-1">
-            <View className="flex-row justify-between items-start mb-1">
-              <Text 
-                className={`flex-1 text-[16px] mr-2 ${item.read ? 'text-[#374151] font-medium' : 'text-[#111827] font-bold'}`}
-                numberOfLines={1}
-              >
-                {item.title}
-              </Text>
-              <Text className="text-[12px] text-[#9CA3AF] mt-0.5">
-                {getRelativeTime(item.created_at)}
+          <View style={styles.notificationRow}>
+            <View style={styles.iconContainer}>
+              <Feather name={config.icon} size={20} color={theme.colors.primary} />
+            </View>
+            <View style={styles.notificationContent}>
+              <View style={styles.titleRow}>
+                <Text
+                  style={[styles.notificationTitle, !item.read && styles.unreadTitle]}
+                  numberOfLines={2}
+                >
+                  {item.title}
+                </Text>
+                {!item.read ? <View style={styles.unreadIndicator} /> : null}
+                <Text style={styles.timeText}>
+                  {getRelativeTime(item.created_at)}
+                </Text>
+              </View>
+              <Text style={styles.notificationBody} numberOfLines={3}>
+                {item.body}
               </Text>
             </View>
-            
-            <Text 
-              className={`text-[14px] leading-5 ${item.read ? 'text-[#6B7280]' : 'text-[#4B5563]'}`}
-              numberOfLines={2}
-            >
-              {item.body}
-            </Text>
           </View>
-          
-          {/* Unread Indicator */}
-          {!item.read && (
-            <View className="absolute top-4 right-4 w-2.5 h-2.5 rounded-full bg-blue-500" />
-          )}
-        </TouchableOpacity>
+        </Pressable>
       </Swipeable>
     );
   };
 
-  // Filtering
-  const types = ['ALL', 'SYSTEM', 'PICKUP', 'WALLET', 'BADGE_AWARDED', 'CHALLENGE', 'MARKETPLACE', 'CHARITY', 'ADMIN'];
   const filteredNotifications = activeFilter === 'ALL' 
     ? notifications 
     : notifications.filter(n => n.type === activeFilter);
 
   return (
-    <SafeAreaView className="flex-1 bg-white" style={{ paddingTop: Platform.OS === 'android' ? 40 : 0 }}>
-      {/* Header */}
-      <View className="flex-row items-center justify-between px-5 py-4 border-b border-[#ECECEC]">
-        <View className="flex-row items-center">
-          <TouchableOpacity onPress={() => router.back()} className="w-10 h-10 items-center justify-center -ml-2">
-            <Feather name="arrow-left" size={24} color="#1b1c1c" />
-          </TouchableOpacity>
-          <Text className="text-[20px] font-bold text-[#1b1c1c] ml-1">Notifications</Text>
-        </View>
-        
-        {notifications.some(n => !n.read) && (
-          <TouchableOpacity onPress={handleMarkAllRead}>
-            <Text className="text-[#2ECC71] font-medium">Mark all read</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+    <ScreenContainer
+      backgroundColor={theme.colors.background}
+      contentContainerStyle={styles.screenContent}
+    >
+      <ScreenHeader
+        title="Notifications"
+        showBell={false}
+        backgroundColor={theme.colors.background}
+      />
 
-      {/* Filter Chips */}
-      <View className="border-b border-[#ECECEC]">
+      {notifications.some(n => !n.read) ? (
+        <View style={styles.actionRow}>
+          <Pressable
+            onPress={handleMarkAllRead}
+            accessibilityRole="button"
+            style={styles.markAllReadButton}
+          >
+            <Text style={styles.markAllReadText}>Mark all read</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View style={styles.filterSection}>
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
-          data={types}
+          data={NOTIFICATION_FILTERS}
           keyExtractor={(item) => item}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12 }}
+          contentContainerStyle={styles.filterContent}
           renderItem={({ item }) => (
-            <TouchableOpacity
+            <Pressable
               onPress={() => setActiveFilter(item)}
-              className={`px-4 py-2 rounded-full mr-2 border ${
-                activeFilter === item 
-                  ? 'bg-[#1b1c1c] border-[#1b1c1c]' 
-                  : 'bg-white border-[#E5E7EB]'
-              }`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeFilter === item }}
+              style={[
+                styles.filterButton,
+                activeFilter === item && styles.filterButtonActive,
+              ]}
             >
-              <Text className={`font-medium text-[13px] ${
-                activeFilter === item ? 'text-white' : 'text-[#6B7280]'
-              }`}>
-                {item === 'ALL' ? 'All' : item.charAt(0) + item.slice(1).toLowerCase()}
+              <Text
+                style={[
+                  styles.filterText,
+                  activeFilter === item && styles.filterTextActive,
+                ]}
+              >
+                {FILTER_LABELS[item]}
               </Text>
-            </TouchableOpacity>
+            </Pressable>
           )}
         />
       </View>
 
-      {/* List */}
       {loading && page === 1 ? (
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator size="large" color="#2ECC71" />
+        <View style={styles.loadingState}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
       ) : (
         <FlatList
+          style={styles.list}
           data={filteredNotifications}
           keyExtractor={(item, index) => item.id?.toString() || index.toString()}
           renderItem={renderNotificationItem}
-          contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
+          contentContainerStyle={styles.listContent}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#2ECC71" />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor={theme.colors.primary}
+            />
           }
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.5}
-          ListFooterComponent={() => 
-            hasMore ? <ActivityIndicator size="small" color="#2ECC71" className="my-4" /> : null
+          ListFooterComponent={() =>
+            hasMore ? (
+              <ActivityIndicator
+                size="small"
+                color={theme.colors.primary}
+                style={styles.footerLoader}
+              />
+            ) : null
           }
           ListEmptyComponent={() => (
-            <View className="flex-1 items-center justify-center pt-20">
-              <View className="w-24 h-24 bg-[#F3F4F6] rounded-full items-center justify-center mb-6">
-                <Feather name={fetchError ? 'alert-circle' : 'bell-off'} size={32} color="#9CA3AF" />
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIconContainer}>
+                <Feather
+                  name={fetchError ? 'alert-circle' : 'bell-off'}
+                  size={22}
+                  color={theme.colors.text.tertiary}
+                />
               </View>
-              <Text className="text-[18px] font-bold text-[#111827] mb-2">
+              <Text style={styles.emptyTitle}>
                 {fetchError ? 'Could not load notifications' : 'No notifications yet'}
               </Text>
-              <Text className="text-[#6B7280] text-center max-w-[250px]">
-                {fetchError || "When you get updates about pickups, rewards, or system alerts, they'll show up here."}
+              <Text style={styles.emptyDescription}>
+                {fetchError ||
+                  "When you get updates about pickups, rewards, or system alerts, they'll show up here."}
               </Text>
               {fetchError ? (
-                <TouchableOpacity
+                <Pressable
                   accessibilityRole="button"
                   onPress={() => {
                     setLoading(true);
                     void fetchNotifications(true);
                   }}
-                  className="mt-4 rounded-lg bg-[#087F5B] px-5 py-3"
+                  style={styles.retryButton}
                 >
-                  <Text className="font-semibold text-white">Retry</Text>
-                </TouchableOpacity>
+                  <Text style={styles.retryText}>Retry</Text>
+                </Pressable>
               ) : null}
             </View>
           )}
         />
       )}
-    </SafeAreaView>
+    </ScreenContainer>
   );
 }
+
+const styles = StyleSheet.create({
+  screenContent: {
+    paddingHorizontal: 0,
+  },
+  actionRow: {
+    alignItems: 'flex-end',
+    paddingHorizontal: theme.layout.compactPadding,
+  },
+  markAllReadButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.sm,
+    borderRadius: theme.radius.sm,
+  },
+  markAllReadText: {
+    color: theme.colors.primary,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  filterSection: {
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border.default,
+  },
+  filterContent: {
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingVertical: theme.spacing.sm,
+  },
+  filterButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.md,
+  },
+  filterButtonActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  filterText: {
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.sm.size,
+    fontFamily: theme.typography.fontFamily.medium,
+  },
+  filterTextActive: {
+    color: theme.colors.text.inverse,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  loadingState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  list: {
+    flex: 1,
+  },
+  listContent: {
+    flexGrow: 1,
+    paddingHorizontal: theme.layout.compactPadding,
+    paddingTop: theme.spacing.md,
+    paddingBottom: theme.spacing.lg,
+  },
+  notificationCard: {
+    marginBottom: theme.spacing.sm,
+    padding: theme.spacing.md,
+    backgroundColor: theme.colors.canvas.primary,
+    borderWidth: 1,
+    borderColor: theme.colors.border.default,
+    borderRadius: theme.radius.lg,
+  },
+  notificationRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.md,
+  },
+  iconContainer: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.surfaceContainerLow,
+    borderRadius: theme.radius.md,
+  },
+  notificationContent: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing.xs,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+  },
+  notificationTitle: {
+    flex: 1,
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.base.size,
+    lineHeight: theme.typography.fontSize.base.lineHeight,
+    fontFamily: theme.typography.fontFamily.medium,
+  },
+  unreadTitle: {
+    color: theme.colors.text.primary,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  unreadIndicator: {
+    width: 8,
+    height: 8,
+    marginTop: 6,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.full,
+  },
+  timeText: {
+    color: theme.colors.text.tertiary,
+    fontSize: theme.typography.fontSize.xs.size,
+    lineHeight: theme.typography.fontSize.xs.lineHeight,
+    fontFamily: theme.typography.fontFamily.regular,
+  },
+  notificationBody: {
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.base.size,
+    lineHeight: theme.typography.fontSize.base.lineHeight,
+    fontFamily: theme.typography.fontFamily.regular,
+  },
+  deleteAction: {
+    width: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: theme.spacing.sm,
+    backgroundColor: theme.colors.error,
+    borderRadius: theme.radius.md,
+  },
+  emptyState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: theme.spacing.xl,
+  },
+  emptyIconContainer: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.colors.emerald[50],
+    borderRadius: theme.radius.md,
+  },
+  emptyTitle: {
+    marginTop: theme.spacing.md,
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.fontSize.lg.size,
+    lineHeight: theme.typography.fontSize.lg.lineHeight,
+    fontFamily: theme.typography.fontFamily.semiBold,
+    textAlign: 'center',
+  },
+  emptyDescription: {
+    marginTop: theme.spacing.sm,
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.fontSize.base.size,
+    lineHeight: theme.typography.fontSize.base.lineHeight,
+    fontFamily: theme.typography.fontFamily.regular,
+    textAlign: 'center',
+  },
+  retryButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    marginTop: theme.spacing.md,
+    paddingHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
+  },
+  retryText: {
+    color: theme.colors.text.inverse,
+    fontSize: theme.typography.fontSize.base.size,
+    fontFamily: theme.typography.fontFamily.semiBold,
+  },
+  footerLoader: {
+    marginVertical: theme.spacing.md,
+  },
+});

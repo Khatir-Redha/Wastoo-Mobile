@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+
+<html lang="fr"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_tab" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{width:100%;margin:0;padding:0;background-color:#ebfef4;font-family:'Plus Jakarta Sans',sans-serif;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: 'class', theme: { extend: { colors: { 'secondary-fixed-dim': '#4bddb7', 'primary': '#006446', 'outline': '#6e7a73', 'on-tertiary-fixed-variant': '#653e00', 'on-surface': '#0f1f19', 'surface': '#ebfef4', 'surface-dim': '#ccded5', 'tertiary-fixed': '#ffddb8', 'surface-container': '#e0f2e8', 'on-tertiary': '#ffffff', 'inverse-on-surface': '#e3f5eb', 'on-error': '#ffffff', 'error': '#ba1a1a', 'tertiary-container': '#9c6300', 'primary-fixed': '#94f6ca', 'tertiary-fixed-dim': '#ffb95f', 'on-primary-fixed': '#002115', 'on-primary': '#ffffff', 'on-secondary': '#ffffff', 'on-primary-container': '#cfffe5', 'secondary': '#006b55', 'primary-container': '#087f5b', 'on-tertiary-fixed': '#2a1700', 'on-secondary-fixed': '#002018', 'secondary-fixed': '#6dfad2', 'on-primary-fixed-variant': '#005139', 'background': '#ebfef4', 'on-tertiary-container': '#fff2e7', 'on-secondary-fixed-variant': '#005140', 'surface-tint': '#006c4c', 'surface-container-high': '#daece3', 'on-secondary-container': '#007059', 'primary-fixed-dim': '#78d9af', 'outline-variant': '#bdc9c1', 'on-surface-variant': '#3e4943', 'surface-variant': '#d4e7dd', 'on-background': '#0f1f19', 'on-error-container': '#93000a', 'surface-container-lowest': '#ffffff', 'surface-bright': '#ebfef4', 'secondary-container': '#6af7cf', 'surface-container-low': '#e5f8ee', 'inverse-surface': '#24342d', 'inverse-primary': '#78d9af', 'tertiary': '#7b4d00', 'error-container': '#ffdad6', 'surface-container-highest': '#d4e7dd' }, borderRadius: { 'DEFAULT': '1rem', 'lg': '2rem', 'xl': '3rem', 'full': '9999px' }, spacing: { 'space-sm': '0.5rem', 'margin': '1.25rem', 'gutter': '1rem', 'space-md': '1rem', 'space-lg': '1.5rem', 'space-xl': '2rem', 'space-xs': '0.25rem' }, fontFamily: { 'headline-sm': ['Plus Jakarta Sans'], 'label-lg': ['Plus Jakarta Sans'], 'body-md': ['Plus Jakarta Sans'], 'display-md': ['Plus Jakarta Sans'], 'headline-lg': ['Plus Jakarta Sans'], 'body-lg': ['Plus Jakarta Sans'], 'display-lg': ['Plus Jakarta Sans'], 'label-sm': ['Plus Jakarta Sans'], 'label-md': ['Plus Jakarta Sans'] }, fontSize: { 'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '-0.005em', fontWeight: '600' }], 'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.01em', fontWeight: '600' }], 'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }], 'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.015em', fontWeight: '700' }], 'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }], 'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }], 'display-lg': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '700' }], 'label-sm': ['10px', { lineHeight: '14px', letterSpacing: '0.04em', fontWeight: '700' }], 'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.02em', fontWeight: '600' }] } } } };</script><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head><body class="bg-surface text-on-surface flex flex-col min-h-screen selection:bg-secondary-fixed"><header class="fixed top-0 w-full z-50 bg-surface/85 backdrop-blur-xl shadow-[0_1px_12px_rgba(15,31,25,0.05)] pt-safe"><div class="flex items-center justify-between px-space-md h-6 text-on-surface"><span class="font-label-sm text-label-sm font-semibold tracking-tight">09:41</span><div class="flex items-center gap-space-xs"><span class="material-symbols-outlined text-[16px]">signal_cellular_alt</span><span class="material-symbols-outlined text-[16px]">wifi</span><span class="material-symbols-outlined text-[16px]">battery_full</span></div></div><div class="h-16 px-margin flex items-center justify-between"><div class="flex items-center gap-space-sm"><img alt="Wastoo Brand Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAEa-KwKXgiGLFNcpZB-TIdOpn-Vf_MsycvbTp4mektGFMqDUGzhPAF7fgE7Pf48Sy0T9I8hfw1nhR5DHPHniN-qErwHPSDikN9RUH47NLlE59cy_qzcdEMb9FsjWfZUUqyp9QN6Gvbzpj3o4NWWk6psKsqG9q572QgU7heAkzp5yhDXHZCIGEH2NhYpxw4hvN6ic2bxs1xSAgMbD1LuNg8BZpObyx-qCqN0YAFvr4"/><div class="flex flex-col"><div class="flex items-center gap-1"><span class="material-symbols-outlined text-primary text-[14px]">location_on</span><span class="font-label-sm text-label-sm text-on-surface-variant font-bold">Alger, DZ</span></div><span class="font-label-md text-label-md text-on-surface font-semibold">Accueil</span></div></div><div class="flex items-center gap-space-sm"><button aria-label="Notifications" class="relative w-11 h-11 flex items-center justify-center rounded-full hover:bg-surface-container transition-colors"><span class="material-symbols-outlined text-on-surface-variant text-[24px]">notifications</span><span class="absolute top-2 right-2 w-2.5 h-2.5 bg-error rounded-full ring-2 ring-surface"></span></button><div class="relative flex items-center justify-center p-0.5 rounded-full ring-2 ring-primary-fixed"><img alt="Profile" class="w-8 h-8 rounded-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuA3c9SvZsvDD9VPHVHEgGWjBVduObT2JN6YTkLuR929aYXZRB_oiLcqscyxKBOzovJrxV9YH9RMi31PJbdq_6ZiSkWt_wjX_Pvgg5hSkN9FWM1frtCznVTnmXWvy_JohQwMyoaOSARWHwxnBSgKhK13lTw-DwqmLU8X7q-wVRfeOcqS_PqruW3n3axd8axYQ_etOrC6LQ183ewRPI7dXsK7znAYIpYg6rQmxHe6TqU"/></div></div></div></header><main class="flex flex-col relative w-full pt-16 pb-28 bg-surface min-h-screen"><div class="flex flex-col w-full pb-6">
+<!-- Top Greeting & Civic Context -->
+<section class="px-margin pt-2 pb-3 flex flex-col gap-space-xs">
+<div class="flex items-center justify-between">
+<div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container text-on-surface-variant font-label-md text-label-md cursor-pointer active:scale-95 transition-transform">
+<span class="material-symbols-outlined text-primary text-[16px]">pin_drop</span>
+<span>Alger Centre (Hydra)</span>
+<span class="material-symbols-outlined text-[14px]">expand_more</span>
+</div>
+<div class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold">
+<span class="material-symbols-outlined text-[14px]">eco</span>
+<span>Impact: 142 kg</span>
+</div>
+</div>
+<div class="mt-2">
+<h1 class="font-display-md text-display-md text-on-surface tracking-tight">Salam Amina 👋</h1>
+<p class="font-body-md text-body-md text-on-surface-variant mt-0.5">Donnez une seconde vie à vos matières recyclables</p>
+</div>
+</section>
+<!-- Search & Filter Bar -->
+<section class="px-margin my-2">
+<div class="flex items-center gap-space-sm">
+<div class="relative flex-1 flex items-center">
+<span class="material-symbols-outlined absolute left-3.5 text-on-surface-variant text-[20px] pointer-events-none">search</span>
+<input class="w-full h-12 pl-11 pr-10 rounded-full bg-surface-container-lowest text-on-surface font-body-md text-body-md placeholder:text-on-surface-variant/60 shadow-sm focus:outline-none focus:ring-2 focus:ring-secondary-fixed transition-all" placeholder="Rechercher plastique, carton, métal..." type="text"/>
+<button aria-label="Recherche vocale" class="absolute right-3 text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center" type="button">
+<span class="material-symbols-outlined text-[20px]">mic</span>
+</button>
+</div>
+<button aria-label="Filtres avancés" class="w-12 h-12 flex-shrink-0 flex items-center justify-center rounded-full bg-surface-container-high text-primary active:scale-95 shadow-sm transition-transform" type="button">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+</button>
+</div>
+</section>
+<!-- Horizontally Scrollable Material Categories -->
+<section class="mt-2 mb-4">
+<div class="flex items-center gap-2 overflow-x-auto px-margin no-scrollbar py-1">
+<button class="flex-shrink-0 flex items-center gap-1.5 px-4 h-9 rounded-full bg-primary text-on-primary font-label-md text-label-md shadow-sm active:scale-95 transition-all">
+<span class="material-symbols-outlined text-[16px]">auto_awesome</span>
+<span>Tout</span>
+</button>
+<button class="flex-shrink-0 flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm hover:bg-surface-container transition-all">
+<span class="text-[15px]">🍾</span>
+<span>Plastique (PET/HDPE)</span>
+</button>
+<button class="flex-shrink-0 flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm hover:bg-surface-container transition-all">
+<span class="text-[15px]">📦</span>
+<span>Carton &amp; Papier</span>
+</button>
+<button class="flex-shrink-0 flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm hover:bg-surface-container transition-all">
+<span class="text-[15px]">🥫</span>
+<span>Métal &amp; Canettes</span>
+</button>
+<button class="flex-shrink-0 flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm hover:bg-surface-container transition-all">
+<span class="text-[15px]">🍶</span>
+<span>Verre</span>
+</button>
+<button class="flex-shrink-0 flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm hover:bg-surface-container transition-all">
+<span class="text-[15px]">🌿</span>
+<span>Organique</span>
+</button>
+<button class="flex-shrink-0 flex items-center gap-1.5 px-3.5 h-9 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-md text-label-md shadow-sm hover:bg-surface-container transition-all">
+<span class="text-[15px]">👕</span>
+<span>Textile</span>
+</button>
+</div>
+</section>
+<!-- Community Feed Header -->
+<div class="px-margin flex items-center justify-between mt-1 mb-3">
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold">Annonces récentes</span>
+<span class="px-2 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-bold">Algerie</span>
+</div>
+<span class="font-label-md text-label-md text-primary font-semibold cursor-pointer">Voir la carte</span>
+</div>
+<!-- Marketplace Listing Cards Feed -->
+<div class="flex flex-col gap-4 px-margin">
+<!-- Card 1: Yacine Benali (Plastique PET - Don) -->
+<article class="flex flex-col bg-surface-container-lowest rounded-lg p-4 shadow-[0_2px_8px_-2px_rgba(23,43,42,0.06),0_1px_3px_0_rgba(23,43,42,0.04)]">
+<!-- Supplier Profile Header -->
+<div class="flex items-center justify-between mb-3">
+<div class="flex items-center gap-2.5">
+<div class="w-10 h-10 rounded-full bg-surface-container-high overflow-hidden flex items-center justify-center font-label-lg text-primary font-bold">
+            YB
+          </div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1">
+<span class="font-label-lg text-label-lg text-on-surface truncate">Yacine Benali</span>
+<span class="material-symbols-outlined text-primary text-[16px]" style="font-variation-settings: 'FILL' 1;">verified</span>
+</div>
+<div class="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[12px]">location_on</span>
+<span>Bab El Oued, Alger</span>
+<span>•</span>
+<span>Il y a 45 min</span>
+</div>
+</div>
+</div>
+<button aria-label="Favoris" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container transition-colors text-on-surface-variant">
+<span class="material-symbols-outlined text-[20px]">bookmark_border</span>
+</button>
+</div>
+<!-- Photo Display with Status Badges -->
+<div class="relative w-full h-48 rounded-DEFAULT overflow-hidden mb-3 bg-surface-container">
+<img alt="Bouteilles en plastique PET propres et triées" class="w-full h-full object-cover" data-alt="Crisp, high-definition photograph of clean crushed transparent PET plastic water bottles packed into large transparent recycling bags, neatly stacked on a clean tiled outdoor patio in Bab El Oued, bright natural Algerian morning sunlight, sharp focus, vibrant emerald accents." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCpZKYmMs2V14G5WdsVRDcNQEqNkc54jgC0H8VskZTCJ30eDe_S_Kl_moE8V4mBj7GZglw7mqjfnog_8AA6llLA7iQvwh386CTTxOh0TvXPm3P_H2JJg_RNnO4kg2WTx6LoISGX2RjwTOOIEZjz0IibpEg-WX0tOwahWiQ5wZP-lh2d_IIPEYS50VWlVeVd-Bp6MA7oN8dvl2G1i05dqFLpGt-l-tT4KZTHkml-wTg"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+<span class="px-2.5 py-1 rounded-full bg-primary text-on-primary font-label-sm text-label-sm font-bold shadow-sm">
+            🍾 Plastique PET
+          </span>
+</div>
+<div class="absolute top-2.5 right-2.5">
+<span class="px-3 py-1 rounded-full bg-secondary-fixed text-on-secondary-fixed font-label-sm text-label-sm font-bold shadow-sm flex items-center gap-1">
+<span>🎁</span>
+<span>DON (Gratuit)</span>
+</span>
+</div>
+<div class="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-inverse-surface/85 backdrop-blur-md text-inverse-on-surface font-label-sm text-label-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px]">scale</span>
+<span>25 kg disponible</span>
+</div>
+</div>
+<!-- Content -->
+<div class="flex flex-col gap-1 mb-3">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Lots de bouteilles en plastique PET propres et triées</h2>
+<p class="font-body-md text-body-md text-on-surface-variant line-clamp-2">
+          Environ 25 kg de bouteilles d'eau minérale compressées, bouchons triés à part. Idéal pour atelier de broyage ou réutilisation citoyenne.
+        </p>
+</div>
+<!-- Citizen Action Section -->
+<div class="flex items-center justify-between pt-2">
+<div class="flex items-center gap-2 text-on-surface-variant font-label-sm text-label-sm">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-primary">recycling</span>
+            100% Recyclable
+          </span>
+</div>
+<button class="px-4 py-2 rounded-full bg-surface-container text-primary font-label-md text-label-md hover:bg-surface-container-high active:scale-95 transition-all">
+          Consulter l'annonce
+        </button>
+</div>
+</article>
+<!-- Card 2: Sarah Khelifi (Carton - Vente) -->
+<article class="flex flex-col bg-surface-container-lowest rounded-lg p-4 shadow-[0_2px_8px_-2px_rgba(23,43,42,0.06),0_1px_3px_0_rgba(23,43,42,0.04)]">
+<!-- Supplier Profile Header -->
+<div class="flex items-center justify-between mb-3">
+<div class="flex items-center gap-2.5">
+<div class="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed overflow-hidden flex items-center justify-center font-label-lg font-bold">
+            SK
+          </div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1">
+<span class="font-label-lg text-label-lg text-on-surface truncate">Sarah Khelifi</span>
+</div>
+<div class="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[12px]">location_on</span>
+<span>Chéraga, Alger</span>
+<span>•</span>
+<span>Il y a 3h</span>
+</div>
+</div>
+</div>
+<button aria-label="Favoris" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container transition-colors text-on-surface-variant">
+<span class="material-symbols-outlined text-[20px]">bookmark_border</span>
+</button>
+</div>
+<!-- Photo Display with Status Badges -->
+<div class="relative w-full h-48 rounded-DEFAULT overflow-hidden mb-3 bg-surface-container">
+<img alt="Cartons d'emballage impeccables" class="w-full h-full object-cover" data-alt="Organized stacks of clean brown corrugated cardboard shipping boxes, flattened and tightly tied with heavy jute string, stored in a dry bright residential garage in Cheraga, Algiers. Clean warm lighting, crisp angles, eco-friendly lifestyle composition." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAIP0wROunhXz6EeYo2626M05VbfgaeFWml93mxIFlasw-RwX6Y4_gkLfR5xgblS8owncdR2WmGWJoGqGHboCPL-VkZ1J_HmScEBo9-s3-c6pWyfT5Nr91_A3rjhTq24zKBHLyHt907ZaE0H2d4ztdmghjkdMfUuiWANtY9eJmRnwh2rOIoetDMmcJTIUzb_Hi0jfB6o_OIVnyNg5-K6d7sVn1no3ZaxfV-XQ7THR4"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+<span class="px-2.5 py-1 rounded-full bg-tertiary text-on-tertiary font-label-sm text-label-sm font-bold shadow-sm">
+            📦 Carton
+          </span>
+</div>
+<div class="absolute top-2.5 right-2.5">
+<span class="px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold shadow-sm flex items-center gap-1">
+<span>🏷️</span>
+<span>VENTE • 15 DA / kg</span>
+</span>
+</div>
+<div class="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-inverse-surface/85 backdrop-blur-md text-inverse-on-surface font-label-sm text-label-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px]">scale</span>
+<span>80 kg disponible</span>
+</div>
+</div>
+<!-- Content -->
+<div class="flex flex-col gap-1 mb-3">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Cartons d'emballage double cannelure impeccables</h2>
+<p class="font-body-md text-body-md text-on-surface-variant line-clamp-2">
+          Cartons de déménagement propres et pliés à plat. Stock au sec en garage privé, prêts à être valorisés.
+        </p>
+</div>
+<!-- Citizen Action Section -->
+<div class="flex items-center justify-between pt-2">
+<div class="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[15px] text-secondary">inventory</span>
+<span>Lot sec déjà ficelé</span>
+</div>
+<button class="px-4 py-2 rounded-full bg-surface-container text-primary font-label-md text-label-md hover:bg-surface-container-high active:scale-95 transition-all">
+          Consulter l'annonce
+        </button>
+</div>
+</article>
+<!-- Card 3: Atelier Bois & Métal (Métal - Vente) -->
+<article class="flex flex-col bg-surface-container-lowest rounded-lg p-4 shadow-[0_2px_8px_-2px_rgba(23,43,42,0.06),0_1px_3px_0_rgba(23,43,42,0.04)]">
+<!-- Supplier Profile Header -->
+<div class="flex items-center justify-between mb-3">
+<div class="flex items-center gap-2.5">
+<div class="w-10 h-10 rounded-full bg-secondary-fixed text-on-secondary-fixed overflow-hidden flex items-center justify-center font-label-lg font-bold">
+<span class="material-symbols-outlined text-[20px]">construction</span>
+</div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1">
+<span class="font-label-lg text-label-lg text-on-surface truncate">Atelier Bois &amp; Métal</span>
+<span class="material-symbols-outlined text-primary text-[16px]" style="font-variation-settings: 'FILL' 1;">verified</span>
+</div>
+<div class="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[12px]">location_on</span>
+<span>Kouba, Alger</span>
+<span>•</span>
+<span>Hier</span>
+</div>
+</div>
+</div>
+<button aria-label="Favoris" class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container transition-colors text-on-surface-variant">
+<span class="material-symbols-outlined text-[20px]">bookmark_border</span>
+</button>
+</div>
+<!-- Photo Display with Status Badges -->
+<div class="relative w-full h-48 rounded-DEFAULT overflow-hidden mb-3 bg-surface-container">
+<img alt="Canettes aluminium triées et lavées" class="w-full h-full object-cover" data-alt="Hundreds of clean metallic aluminum beverage cans neatly flattened and organized into heavy-duty grey plastic collection crates inside a sunny workshop in Kouba, Algiers. Industrial warm realism, shimmering metal surfaces, tidy circular economy atmosphere." src="https://lh3.googleusercontent.com/aida-public/AB6AXuC2K6K9yNONFCUgq2V0zHqqIYKXni9l2FxwZyjS9ONWxAu8QYrauJx5acaoCe3GDZgIFShG91MoIgHQbG9Y2OGDFGNdipK00-wZyisNNxgIuOiczSEHt6ZOQI-4djgwTXEe0DW9GZLKFZl88oDKyo_vcT7fRE7Rb7wJ6StEOc4bXyfGMelxWpG0PuJ8oYfQiab2o3TtjEWFeHzEFXXK6CupzovJINndgDZlcG3iio0"/>
+<div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+<span class="px-2.5 py-1 rounded-full bg-primary-container text-on-primary font-label-sm text-label-sm font-bold shadow-sm">
+            🥫 Métal
+          </span>
+</div>
+<div class="absolute top-2.5 right-2.5">
+<span class="px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold shadow-sm flex items-center gap-1">
+<span>🏷️</span>
+<span>VENTE • 120 DA / kg</span>
+</span>
+</div>
+<div class="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-inverse-surface/85 backdrop-blur-md text-inverse-on-surface font-label-sm text-label-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px]">scale</span>
+<span>40 kg disponible</span>
+</div>
+</div>
+<!-- Content -->
+<div class="flex flex-col gap-1 mb-3">
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Canettes aluminium triées et lavées</h2>
+<p class="font-body-md text-body-md text-on-surface-variant line-clamp-2">
+          Canettes d'aluminium 100% compressées et dégraissées en bacs empilables. Idéal pour valorisation fonderie ou récupération artisanale.
+        </p>
+</div>
+<!-- Citizen Action Section -->
+<div class="flex items-center justify-between pt-2">
+<div class="flex items-center gap-1 text-on-surface-variant font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-[15px] text-primary">verified_user</span>
+<span>Matériel propre sans résidu</span>
+</div>
+<button class="px-4 py-2 rounded-full bg-surface-container text-primary font-label-md text-label-md hover:bg-surface-container-high active:scale-95 transition-all">
+          Consulter l'annonce
+        </button>
+</div>
+</article>
+</div>
+<!-- End of Feed Community Note -->
+<div class="mx-margin mt-6 mb-2 p-4 rounded-lg bg-surface-container-low flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-primary-fixed flex items-center justify-center flex-shrink-0 text-primary">
+<span class="material-symbols-outlined text-[22px]">diversity_1</span>
+</div>
+<div class="flex flex-col min-w-0">
+<p class="font-label-md text-label-md text-on-surface font-semibold">Une initiative 100% citoyenne</p>
+<p class="font-body-md text-body-md text-on-surface-variant text-[13px]">
+        Vous avez des matières à donner ou vendre ? Participez à l'essor de la communauté en publiant votre lot.
+      </p>
+</div>
+</div>
+</div></main><div class="fixed bottom-0 w-full z-50 pointer-events-none pb-safe"><div class="px-margin pb-3"><nav class="pointer-events-auto flex items-center justify-between px-space-sm h-16 rounded-full bg-surface-container-lowest/90 backdrop-blur-xl shadow-[0_12px_32px_-4px_rgba(23,43,42,0.18)]" data-active-classes="bg-surface-container-high text-primary font-bold shadow-sm"><a aria-current="page" class="flex flex-col items-center justify-center min-w-[52px] h-12 rounded-full transition-all duration-200 bg-surface-container-high text-primary font-bold shadow-sm" data-path="accueil" href="#"><span class="material-symbols-outlined text-[22px]">storefront</span><span class="font-label-sm text-[10px] mt-0.5">Accueil</span></a><a class="flex flex-col items-center justify-center min-w-[52px] h-12 rounded-full text-on-surface-variant hover:text-primary transition-all duration-200" data-path="mes-annonces" href="#"><span class="material-symbols-outlined text-[22px]">inventory_2</span><span class="font-label-sm text-[10px] mt-0.5">Annonces</span></a><div class="relative -top-5 flex flex-col items-center"><a class="flex items-center justify-center w-14 h-14 rounded-full bg-primary-container text-on-primary shadow-[0_8px_20px_rgba(8,127,91,0.4)] active:scale-95 transition-transform duration-150" data-path="publier" href="#"><span class="material-symbols-outlined text-[28px]">add</span></a><span class="font-label-sm text-[10px] text-primary font-bold mt-1">Publier</span></div><a class="relative flex flex-col items-center justify-center min-w-[52px] h-12 rounded-full text-on-surface-variant hover:text-primary transition-all duration-200" data-path="demandes" href="#"><div class="relative"><span class="material-symbols-outlined text-[22px]">handshake</span><span class="absolute -top-1 -right-2 bg-error text-on-error font-label-sm text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center ring-2 ring-surface-container-lowest">3</span></div><span class="font-label-sm text-[10px] mt-0.5">Demandes</span></a><a class="flex flex-col items-center justify-center min-w-[52px] h-12 rounded-full text-on-surface-variant hover:text-primary transition-all duration-200" data-path="profil" href="#"><span class="material-symbols-outlined text-[22px]">person</span><span class="font-label-sm text-[10px] mt-0.5">Profil</span></a></nav></div></div></body></html>

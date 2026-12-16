@@ -16,6 +16,7 @@ import {
   type CameraRef,
 } from "@maplibre/maplibre-react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import * as Location from "expo-location";
 import {
   ALGERIA_OVERVIEW,
 } from "./mapConfig";
@@ -37,6 +38,34 @@ type Props = {
   onLocationSelect?: (location: PickupLocation) => void;
 };
 
+/**
+ * Format reverse geocoded address into a readable string
+ */
+function formatAddress(result: Location.LocationGeocodedAddress[]): string {
+  if (!result || result.length === 0) return "";
+  
+  const addr = result[0];
+  const parts: string[] = [];
+  
+  if (addr.name) parts.push(addr.name);
+  if (addr.street) parts.push(addr.street);
+  if (addr.streetNumber) parts.push(addr.streetNumber);
+  
+  const cityParts: string[] = [];
+  if (addr.city) cityParts.push(addr.city);
+  if (addr.subregion) cityParts.push(addr.subregion);
+  if (addr.region) cityParts.push(addr.region);
+  if (addr.country) {
+    cityParts.push(addr.country);
+  }
+  
+  if (cityParts.length > 0) {
+    parts.push(cityParts.join(", "));
+  }
+  
+  return parts.join(", ");
+}
+
 export default function PickupLocationMap({
   backendLocation,
   onLocationSelect,
@@ -56,13 +85,45 @@ export default function PickupLocationMap({
   const [locationNote, setLocationNote] = useState("");
   const [mapReady, setMapReady] = useState(false);
   const [mapLoadError, setMapLoadError] = useState(false);
+  const [geocoding, setGeocoding] = useState(false);
+
+  const reverseGeocode = useCallback(async (lat: number, lng: number): Promise<string> => {
+    try {
+      const results = await Location.reverseGeocodeAsync({
+        latitude: lat,
+        longitude: lng,
+      });
+      if (results && results.length > 0) {
+        return formatAddress(results);
+      }
+      return "";
+    } catch (error) {
+      console.warn("Reverse geocoding failed:", error);
+      return "";
+    }
+  }, []);
 
   const updateLocation = useCallback(
-    (location: PickupLocation) => {
+    async (location: PickupLocation) => {
       setSelectedLocation(location);
-      onLocationSelect?.(location);
+      // Reverse geocode to get address
+      setGeocoding(true);
+      try {
+        const address = await reverseGeocode(location.latitude, location.longitude);
+        const locationWithAddress: PickupLocation = {
+          ...location,
+          address: address || null,
+        };
+        setSelectedLocation(locationWithAddress);
+        onLocationSelect?.(locationWithAddress);
+      } catch (error) {
+        console.warn("Failed to geocode location:", error);
+        onLocationSelect?.(location);
+      } finally {
+        setGeocoding(false);
+      }
     },
-    [onLocationSelect]
+    [onLocationSelect, reverseGeocode]
   );
 
   useEffect(() => {
@@ -101,12 +162,10 @@ export default function PickupLocationMap({
     const position = await requestLocation();
 
     if (position) {
-      const coords = {
+      updateLocation({
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
-      };
-      updateLocation(coords);
-      setLocationNote("");
+      });
     }
   };
 
@@ -134,7 +193,7 @@ export default function PickupLocationMap({
     }
   };
 
-  const handleMapPress = (event: {
+  const handleMapPress = async (event: {
     nativeEvent?: {
       lngLat?: number[];
       geometry?: { coordinates?: number[] };
@@ -158,7 +217,7 @@ export default function PickupLocationMap({
       ) {
         return;
       }
-      updateLocation({ latitude, longitude });
+      await updateLocation({ latitude, longitude });
       setLocationNote("");
       cameraRef.current?.easeTo({
         center: [longitude, latitude],
@@ -295,14 +354,18 @@ export default function PickupLocationMap({
               color={theme.colors.emerald[600]}
             />
             <Text style={styles.coordsText}>
-              {selectedLocation
-                ? `${selectedLocation.latitude.toFixed(5)}, ${selectedLocation.longitude.toFixed(5)}`
-                : "Tap the map to set pickup location"}
+              {selectedLocation && selectedLocation.address
+                ? selectedLocation.address
+                : selectedLocation
+                  ? `${selectedLocation.latitude.toFixed(4)}, ${selectedLocation.longitude.toFixed(4)}`
+                  : "Tap the map to set pickup location"}
             </Text>
           </View>
 
-          {locationNote ? (
+        {locationNote ? (
             <Text style={styles.noteText}>{locationNote}</Text>
+          ) : geocoding ? (
+            <Text style={styles.subtext}>Resolving address...</Text>
           ) : (
             <Text style={styles.subtext}>
               Tap anywhere on the map to change the pickup spot.

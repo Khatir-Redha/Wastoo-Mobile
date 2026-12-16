@@ -22,6 +22,7 @@ interface RouteSummaryProps {
   destinationCoordinate: { latitude: number; longitude: number };
   onClose: () => void;
   loading?: boolean;
+  bottomOffset?: number;
 }
 
 /**
@@ -35,6 +36,7 @@ export default function RouteSummary({
   destinationCoordinate,
   onClose,
   loading = false,
+  bottomOffset = 90,
 }: RouteSummaryProps) {
   const openExternalNavigation = () => {
     const { latitude, longitude } = destinationCoordinate;
@@ -57,7 +59,7 @@ export default function RouteSummary({
 
   if (loading) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, { bottom: bottomOffset }]}>
         <View style={styles.loadingRow}>
           <ActivityIndicator size="small" color={theme.colors.emerald[500]} />
           <Text style={styles.loadingText}>Calculating route…</Text>
@@ -67,7 +69,7 @@ export default function RouteSummary({
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { bottom: bottomOffset }]}>
       {/* Handle bar */}
       <View style={styles.handleBar} />
 
@@ -161,13 +163,12 @@ export default function RouteSummary({
 const styles = StyleSheet.create({
   container: {
     position: "absolute",
-    bottom: 90,
     left: 12,
     right: 12,
     backgroundColor: theme.colors.canvas.primary,
-    borderRadius: theme.radius.xl,
+    borderRadius: theme.radius.lg,
     padding: 16,
-    ...theme.shadows.xl,
+    ...theme.shadows.sm,
     borderWidth: 1,
     borderColor: theme.colors.border.light,
   },

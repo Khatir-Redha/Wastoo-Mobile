@@ -55,6 +55,7 @@ export interface Post {
   collected_quantity?: number | null;
   available_quantity?: number;
   pending_requested_quantity?: number;
+  price?: number | null;
   author?: PostAuthor;
   User?: PostAuthor;
   requests?: Array<{
